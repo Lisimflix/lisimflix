@@ -241,11 +241,30 @@ test.describe("library page", () => {
     await page.clock.runFor(5100);
     await expect(page.getByText("5100 titles")).toBeVisible();
     await expect(cell(page, M).getByRole("link", { name: /^Generated 2408/ })).toBeVisible(); // window and start unchanged
+    const held = page.getByRole("link", { name: /^Generated 2408/ });
+    await held.focus(); // keeps focus through the rebases (its index moves by 100)
     await expect(async () => {
       await page.evaluate(() => scrollTo(0, 0));
       await expect(cell(page, 0).getByRole("link", { name: /^Added 0001/ })).toBeInViewport({ timeout: 500 });
     }).toPass({ timeout: 60_000 });
     await expect(page.locator('.vgrid [data-index^="-"]')).toHaveCount(0);
+    await expect(page.locator(".vgrid .card.ph")).toHaveCount(0);
+    await expect(held).toBeFocused();
+    await expect(held.locator("xpath=..")).toHaveAttribute("data-index", String(M + 100));
+  });
+
+  test("azRebaseWhenTitlesRetiredAboveWindow", async ({ page }) => {
+    const api = await open(page, MOVIES, (a) => a.generate(5000));
+    await expect(cards(page).first()).toBeVisible();
+    await letter(page, "A").click();
+    const A = Math.floor(5000 / 27); // 185
+    await expect(cell(page, A).getByRole("link", { name: /^Generated 0186/ })).toBeInViewport();
+    api.removeFirst(100); // a scan retires the first 100 titles: the list now starts at Generated 0101
+    await expect(async () => {
+      await page.evaluate(() => scrollTo(0, 0));
+      await expect(cell(page, 0).getByRole("link", { name: /^Generated 0101/ })).toBeInViewport({ timeout: 500 });
+    }).toPass({ timeout: 20_000 });
+    expect(itemRequests(api).some((c) => c.query.includes("cursor=b135"))).toBe(true); // the page that ended with prevCursor null
     await expect(page.locator(".vgrid .card.ph")).toHaveCount(0);
   });
 
@@ -267,12 +286,12 @@ test.describe("library page", () => {
       await page.evaluate(() => scrollTo(0, 0));
       await expect(cell(page, 0).getByRole("link", { name: /^Generated 0001/ })).toBeVisible({ timeout: 500 });
     }).toPass({ timeout: 20_000 });
+    api.addFirst(1); // the scan finds a title at the top of the list
     api.set("/api/v1/libraries", scanning(200));
-    const polled = itemRequests(api).length;
     await page.clock.runFor(5100);
-    await expect.poll(() => itemRequests(api).length).toBeGreaterThan(polled);
-    await page.waitForTimeout(200);
-    await expect(cell(page, 0).getByRole("link", { name: /^Generated 0001/ })).toBeVisible();
+    await expect(page.getByText("301 titles")).toBeVisible();
+    await expect(cell(page, 0).getByRole("link", { name: /^Added 0001/ })).toBeVisible(); // the top of the list, not M's page
+    await expect(cell(page, 1).getByRole("link", { name: /^Generated 0001/ })).toBeVisible();
     await expect(page.locator(".vgrid .card.ph")).toHaveCount(0);
   });
 
@@ -306,7 +325,7 @@ test.describe("library page", () => {
     await expect(cell(page, M).getByRole("link", { name: /^Generated 2408/ })).toBeInViewport();
     await page.waitForTimeout(1200); // C's reply has arrived by now
     await expect(cell(page, M).getByRole("link", { name: /^Generated 2408/ })).toBeInViewport();
-    await expect(page.locator(`.vgrid [data-index="${Math.floor((5000 * 3) / 27)}"] a`)).toHaveCount(0);
+    await expect(cards(page).filter({ hasText: "Generated 0556" })).toHaveCount(0); // C's first title (index 555) never shows
   });
 
   test("azJumpKeepsCardOnResize", async ({ page }) => {
@@ -324,15 +343,19 @@ test.describe("library page", () => {
     const api = await open(page, MOVIES, (a) => a.generate(5000, "lib-synthetic-movies", 200));
     await expect(cards(page).first()).toBeVisible();
     await letter(page, "M").click();
-    await expect(cell(page, M).getByRole("link")).toBeInViewport();
+    const jumped = cell(page, M).getByRole("link");
+    await expect(jumped).toBeInViewport();
     const ups = () => itemRequests(api).filter((c) => c.query.includes("cursor=b")).length;
     await page.waitForTimeout(600); // the prefetch above the jump, if any, has settled
     const n = ups();
-    await cards(page).first().focus();
-    for (let i = 0; i < 30; i++) await page.keyboard.press("ArrowUp");
-    await expect(page.locator("a.card:focus")).toHaveCount(1);
+    await jumped.focus(); // already in view: focusing it doesn't scroll
+    // Every press lands on a loaded card (a placeholder has nothing to focus, so focus would fall to body).
+    for (let i = 0; i < 30; i++) {
+      await page.keyboard.press("ArrowUp");
+      expect(await page.evaluate(() => document.activeElement?.matches(".vgrid .cell > a.card") ?? false)).toBe(true);
+    }
+    await expect.poll(ups).toBeGreaterThan(n); // the presses walked up into the next page above
     await expect(page.locator("a.card:focus")).toBeInViewport();
-    await expect.poll(ups).toBeGreaterThan(n);
   });
 
   test("unwatchedChipHidesOnItemsInvalidRequest", async ({ page }) => {

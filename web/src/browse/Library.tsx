@@ -174,11 +174,12 @@ export function Library({ client, library: initial }: { client: Client; library:
     if (live.current.busy || cur.loading || !cur.prevCursor || cur.error) return;
     load(cur.prevCursor, (base, page) => {
       const items = [...page.items, ...base.items];
-      let start = base.start - page.items.length;
+      const start = base.start - page.items.length;
       // A scan added or retired titles above the window, so `start` drifted: pin the top to 0 and tell the grid how far its cards moved.
+      // The anchor's index is stale too; it has done its scroll, so it goes.
       if (start < 0 || (page.prevCursor === null && start > 0)) {
         rebase.current = { items, by: -start };
-        start = 0;
+        return { ...base, items, start: 0, prevCursor: page.prevCursor, anchor: null };
       }
       return { ...base, items, start, prevCursor: page.prevCursor };
     });
@@ -196,10 +197,12 @@ export function Library({ client, library: initial }: { client: Client; library:
     }
     // Titles are showing: refetch the first page quietly. A list loaded to its end takes the new page (the grid loads on from
     // there); a longer one only updates the count, so the pages and scroll position hold.
-    client.items({ ...query, limit: PAGE }).then((page) => {
+    // A window holding the whole list (a jump scrolled to the top) refetches the list's top, not the letter.
+    const whole = cur.start === 0 && !cur.hasMore;
+    client.items({ ...query, ...(whole && { from: undefined }), limit: PAGE }).then((page) => {
       if (live.current.key !== key || live.current.busy) return;
-      // Only when the window still starts where this page does; one reaching the top from a jump keeps its titles.
-      setState((p) => p.key !== key ? p : p.hasMore || (page.offset ?? 0) !== p.start
+      // Only when the window still starts where this page does.
+      setState((p) => p.key !== key ? p : p.hasMore || (whole ? 0 : page.offset ?? 0) !== p.start
         ? { ...p, total: page.total ?? p.total }
         : { ...p, items: page.items, cursor: page.nextCursor, prevCursor: page.prevCursor, total: page.total ?? p.total, hasMore: page.nextCursor !== null, loading: false, error: null });
     }, () => undefined); // the next poll tries again

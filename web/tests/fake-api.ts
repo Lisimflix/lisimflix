@@ -80,6 +80,11 @@ export class FakeAPI {
     this.generated!.head += n;
   }
 
+  // Retires the first n titles (head goes negative: positions start at n).
+  removeFirst(n: number) {
+    this.generated!.head -= n;
+  }
+
   // Holds generated items responses whose request has param=value, on top of delayMs.
   delayWhen(param: string, value: string, ms: number) {
     this.delays.push({ param, value, ms });

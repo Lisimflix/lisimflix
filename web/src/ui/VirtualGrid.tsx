@@ -32,7 +32,9 @@ export function VirtualGrid<T extends { id: string }>({
   const focused = useRef<number | null>(null); // index of the card holding focus; its row stays rendered outside the window
   const [m, setM] = useState<Metrics>({ width: 0, top: 0, scrollY: 0, vh: 0 });
   const anchored = useRef<number | null>(null);
-  const prev = useRef({ start, items, width: 0, top: 0 }); // last render's window and the index at the viewport top
+  const shifted = useRef<T[] | null>(null);
+  // Last render's window, and the card index at the viewport top (null while the viewport is above the grid).
+  const prev = useRef<{ start: number; items: T[]; width: number; topIndex: number | null }>({ start, items, width: 0, topIndex: null });
 
   const measure = () => {
     const el = ref.current;
@@ -60,6 +62,13 @@ export function VirtualGrid<T extends { id: string }>({
   const clamp = (n: number) => Math.min(Math.max(n, 0), Math.max(rows - 1, 0));
   const first = m.width ? clamp(Math.floor(rel / rowH) - overscanRows) : 0;
   const last = m.width ? clamp(Math.floor((rel + m.vh) / rowH) + overscanRows) : 0;
+  // A rebase moved the cards `shift` slots: so do the focused and tab-stop indexes, in this render, before the focused row
+  // would stop rendering and drop focus. The ref makes it once per rebased window.
+  if (shift && shifted.current !== items) {
+    shifted.current = items;
+    if (focused.current !== null) focused.current += shift;
+    active.current = Math.max(active.current + shift, 0);
+  }
   const loadedRows = Math.ceil((start + items.length) / cols);
   const startRow = Math.floor(start / cols);
 
@@ -79,15 +88,15 @@ export function VirtualGrid<T extends { id: string }>({
       window.scrollTo(0, top + Math.floor(anchor / cols) * rowH);
     } else if (m.width && shift && items !== p.items) {
       window.scrollBy(0, (Math.floor((p.start + shift) / cols) - Math.floor(p.start / cols)) * rowH);
-    } else if (m.width && p.width && m.width !== p.width && p.top > 0) { // above the grid (p.top 0) a resize needs nothing
-      window.scrollTo(0, top + Math.floor(p.top / cols) * rowH);
+    } else if (m.width && p.width && m.width !== p.width && p.topIndex !== null) {
+      window.scrollTo(0, top + Math.floor(p.topIndex / cols) * rowH);
     }
     const resized = p.width && m.width !== p.width;
     // The card to keep at the top on a resize: the jumped-to one while its row is at the top, else the top row's first.
     // m.scrollY is stale right after a resize correction, so the old one is kept until the next measure.
-    const topRow = Math.max(0, Math.round((m.scrollY - m.top) / rowH));
-    const topIndex = anchor !== null && Math.floor(anchor / cols) === topRow ? anchor : topRow * cols;
-    prev.current = { start, items, width: m.width, top: resized ? p.top : topIndex };
+    const topRow = Math.round((m.scrollY - m.top) / rowH);
+    const topIndex = m.scrollY <= m.top ? null : anchor !== null && Math.floor(anchor / cols) === topRow ? anchor : topRow * cols;
+    prev.current = { start, items, width: m.width, topIndex: resized ? p.topIndex : topIndex };
   });
 
   // A focus target on a row that wasn't rendered yet: focus it once the scroll has rendered it.
