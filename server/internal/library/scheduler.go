@@ -376,19 +376,75 @@ func (s *Scheduler) hooks() watchHooks {
 // Hint queues a scoped scan of scope (a folder or file inside the root) as
 // a watcher event would, coalescing with pending work. Import notifications
 // (LIB-4) use it with CauseImport.
-// Planned: LIB-4 (the Sonarr/Radarr webhook queues imported paths).
+//
+// A scope that is, or passes through, a symlinked folder is refused with
+// ErrInvalid: a scoped scan would follow the link but whole-root scans don't
+// walk symlinked folders, so its files would flip between present and
+// missing (#127). A symlinked file as the last part is fine: whole-root
+// scans follow those too. A scope whole-root scans never reach (see
+// Skipped), such as a Sample or @eaDir folder, is ErrSkipped. Components
+// that don't exist are fine (deleted files).
 func (s *Scheduler) Hint(rootID, scope, cause string) error {
 	scope = path.Clean(scope)
-	if !fs.ValidPath(scope) || skippedPath(scope) {
+	if !fs.ValidPath(scope) {
 		return fmt.Errorf("%w: scope %q", ErrInvalid, scope)
+	}
+	if skippedPath(scope) {
+		return fmt.Errorf("%w: scope %q", ErrSkipped, scope)
+	}
+	s.mu.Lock()
+	rs, ok := s.roots[rootID]
+	var rootPath string
+	if ok {
+		rootPath = rs.Path
+	}
+	s.mu.Unlock()
+	if !ok {
+		return ErrNotFound
+	}
+	if err := s.checkScope(rootPath, scope); err != nil {
+		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rs, ok := s.roots[rootID]
+	rs, ok = s.roots[rootID] // removed while we looked at the disk?
 	if !ok {
 		return ErrNotFound
 	}
 	s.queueScope(rs, scope, cause)
+	return nil
+}
+
+// checkScope Lstats every prefix of scope inside the root folder. Errors
+// other than a symlink are not refusals: the scan reports them its own way.
+func (s *Scheduler) checkScope(rootPath, scope string) error {
+	if scope == "." {
+		return nil
+	}
+	root, err := s.sc.Media.OpenRoot(rootPath)
+	if err != nil {
+		return nil
+	}
+	defer root.Close()
+	parts := strings.Split(scope, "/")
+	for i := range parts {
+		comp := strings.Join(parts[:i+1], "/")
+		info, err := root.Lstat(comp)
+		if err != nil {
+			return nil // missing or unreadable: nothing further to check
+		}
+		last := i == len(parts)-1
+		if info.Mode()&fs.ModeSymlink != 0 {
+			// Discover follows a symlinked file that stays inside the root;
+			// an escaping or dangling one it leaves out, as the scan will.
+			if last {
+				if target, err := root.Stat(comp); err != nil || !target.IsDir() {
+					return nil
+				}
+			}
+			return fmt.Errorf("%w: scope %q goes through the symlink %q", ErrInvalid, scope, comp)
+		}
+	}
 	return nil
 }
 
@@ -674,8 +730,9 @@ func (s *Scheduler) after(ctx context.Context, rootID string, run Run) {
 }
 
 // recheck re-reads the roots, then queues a whole-root scan for an offline
-// root that is reachable again, and for a root whose watch was dropped
-// (an unmount drops it without an event; spec §3.6 remount reconciliation).
+// root that is reachable again, for a root whose watch was dropped (an
+// unmount drops it without an event; spec §3.6 remount reconciliation), and
+// for an empty root that has entries now (a disk mounted over it, #157).
 func (s *Scheduler) recheck(ctx context.Context) {
 	if err := s.reload(ctx, CauseAdded); err != nil {
 		s.log.Error("library.recheck", "err", err.Error())
@@ -693,6 +750,7 @@ func (s *Scheduler) recheck(ctx context.Context) {
 		rs   *rootSched
 		lost bool
 	}
+	backsOff := s.opt.FullScanEvery > 0
 	var check []cand
 	for id, rs := range s.roots {
 		if rs.pending() || s.scanning != nil && s.scanning.root == id {
@@ -704,16 +762,23 @@ func (s *Scheduler) recheck(ctx context.Context) {
 		switch {
 		case rs.State == RootOffline:
 			check = append(check, cand{rs, false})
-		case w != nil && rs.watch == WatchOff && rs.empty == 0:
+		case w != nil && rs.watch == WatchOff && (rs.empty == 0 || !backsOff):
 			// An empty root's lost watch waits for its backed-off periodic
-			// scan, which re-arms it (#140).
+			// scan, which re-arms it (#140); with periodic scans off there
+			// is none, so the recheck does it (#157).
 			check = append(check, cand{rs, true})
+		case rs.empty > 0:
+			// A disk mounted over an empty root keeps the watch but sends no
+			// events: scan it once it has entries (#157). reachable is one
+			// directory read; the scan clears the mark, so it runs once.
+			check = append(check, cand{rs, false})
 		}
 	}
 	s.mu.Unlock()
 	for _, c := range check {
-		// An offline root is scanned only once it can be read again, so an
-		// outage doesn't add a failed run every minute. A lost watch is
+		// An offline or empty root is scanned only once it can be read and
+		// has entries, so an outage or an idle new library doesn't add a
+		// run every minute. A lost watch is
 		// scanned either way: it records the outage, or re-arms and catches
 		// up on what the watch missed.
 		if c.lost || s.sc.reachable(c.rs.Path) {
