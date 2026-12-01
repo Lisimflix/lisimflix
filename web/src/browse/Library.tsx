@@ -204,7 +204,7 @@ export function Library({ client, library: initial }: { client: Client; library:
       // Only when the window still starts where this page does.
       setState((p) => p.key !== key ? p : p.hasMore || (whole ? 0 : page.offset ?? 0) !== p.start
         ? { ...p, total: page.total ?? p.total }
-        : { ...p, items: page.items, cursor: page.nextCursor, prevCursor: page.prevCursor, total: page.total ?? p.total, hasMore: page.nextCursor !== null, loading: false, error: null });
+        : { ...p, items: page.items, cursor: page.nextCursor, prevCursor: page.prevCursor, anchor: null, total: page.total ?? p.total, hasMore: page.nextCursor !== null, loading: false, error: null });
     }, () => undefined); // the next poll tries again
   }
   // While a scan runs, poll its progress every 5 s, whether or not titles are showing yet (#145).

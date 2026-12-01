@@ -551,7 +551,7 @@ export interface components {
             prevCursor: string | null;
             /**
              * Format: int64
-             * @description Titles in the listing before this page's first item. An integer on a first page requested with `from` (no cursor); null otherwise.
+             * @description Titles in the listing before this page's position (its first item, or the end of the list for an empty page). An integer on a first page requested with `from` (no cursor); null otherwise.
              */
             offset: number | null;
             /**

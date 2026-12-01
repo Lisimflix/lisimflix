@@ -20,6 +20,16 @@ const cell = (page: Page, i: number) => page.locator(`.vgrid [data-index="${i}"]
 // Viewport y of a cell's top edge; Infinity while it isn't rendered.
 const cellTop = (page: Page, i: number) => page.evaluate((i) => document.querySelector(`.vgrid [data-index="${i}"]`)?.getBoundingClientRect().top ?? Infinity, i);
 const M = Math.floor((5000 * 13) / 27); // where the fake starts M in a 5000-title library
+// Waits until no generated items request is in flight and none starts over two frames, so a test can assert what didn't happen.
+async function quiet(page: Page, api: FakeAPI) {
+  await expect(async () => {
+    const n = itemRequests(api).length;
+    expect(api.inFlight).toBe(0);
+    await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    expect(api.inFlight).toBe(0);
+    expect(itemRequests(api).length).toBe(n);
+  }).toPass();
+}
 const lastQuery = (api: FakeAPI) => new URLSearchParams(api.calls.filter((c) => c.path === "/api/v1/items").at(-1)!.query);
 
 test.describe("library page", () => {
@@ -154,7 +164,7 @@ test.describe("library page", () => {
     const since = () => itemRequests(api).slice(before).map((c) => new URLSearchParams(c.query));
     const firstPages = (l: string) => since().filter((q) => q.get("from") === l && !q.has("cursor"));
     expect(firstPages("M")).toHaveLength(1);
-    await page.waitForTimeout(500);
+    await quiet(page, api);
     expect(since().filter((q) => q.get("cursor")?.startsWith("c")).length).toBeLessThanOrEqual(1); // no paging forward to the end
     await page.evaluate(() => scrollBy(0, -innerHeight));
     await expect.poll(() => since().some((q) => q.get("cursor")?.startsWith("b"))).toBe(true);
@@ -189,14 +199,14 @@ test.describe("library page", () => {
       a.overrides.push(async (route, call) => {
         const q = new URLSearchParams(call.query);
         if (call.path !== "/api/v1/items" || q.get("from") !== "Z" || q.has("cursor")) return false; // the first page only
-        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [], nextCursor: null, prevCursor: "b5000", total: 5000, offset: 5000 }) });
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [], nextCursor: null, prevCursor: FakeAPI.cursor("b", 5000, q), total: 5000, offset: 5000 }) });
         return true;
       });
     });
     await expect(cards(page).first()).toBeVisible();
     await letter(page, "Z").click();
     await expect(page.getByRole("link", { name: /^Generated 5000/ })).toBeVisible();
-    expect(itemRequests(api).some((c) => new URLSearchParams(c.query).get("cursor") === "b5000")).toBe(true);
+    expect(itemRequests(api).some((c) => new URLSearchParams(c.query).get("cursor")?.startsWith("b5000."))).toBe(true);
     await expect(page.getByText("No titles match these filters.")).toHaveCount(0);
     await expect(page.getByText("No movies yet")).toHaveCount(0);
     await expect(page.getByText("5000 titles")).toBeVisible();
@@ -264,7 +274,7 @@ test.describe("library page", () => {
       await page.evaluate(() => scrollTo(0, 0));
       await expect(cell(page, 0).getByRole("link", { name: /^Generated 0101/ })).toBeInViewport({ timeout: 500 });
     }).toPass({ timeout: 20_000 });
-    expect(itemRequests(api).some((c) => c.query.includes("cursor=b135"))).toBe(true); // the page that ended with prevCursor null
+    expect(itemRequests(api).some((c) => c.query.includes("cursor=b135."))).toBe(true); // the page that ended with prevCursor null
     await expect(page.locator(".vgrid .card.ph")).toHaveCount(0);
   });
 
@@ -293,6 +303,14 @@ test.describe("library page", () => {
     await expect(cell(page, 0).getByRole("link", { name: /^Added 0001/ })).toBeVisible(); // the top of the list, not M's page
     await expect(cell(page, 1).getByRole("link", { name: /^Generated 0001/ })).toBeVisible();
     await expect(page.locator(".vgrid .card.ph")).toHaveCount(0);
+    // The polled page's cursor (fetched without `from`) carries on with the letter's query: the rest of the list loads.
+    await expect(async () => {
+      await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+      await page.clock.runFor(100);
+      await expect(page.getByRole("link", { name: /^Generated 0300/ })).toBeVisible({ timeout: 500 });
+    }).toPass({ timeout: 20_000 });
+    await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+    expect(itemRequests(api).some((c) => c.query.includes("from=M") && c.query.includes("cursor=c"))).toBe(true);
   });
 
   test("azScrollUpLoadsOnePageAtATime", async ({ page }) => {
@@ -308,14 +326,14 @@ test.describe("library page", () => {
     await page.waitForTimeout(400);
     expect(api.maxInFlight).toBe(1);
     // each upward request uses the cursor the one before it returned
-    const ups = itemRequests(api).map((c) => new URLSearchParams(c.query).get("cursor")).filter((c) => c?.startsWith("b")).map((c) => Number(c!.slice(1)));
+    const ups = itemRequests(api).map((c) => new URLSearchParams(c.query).get("cursor")).filter((c) => c?.startsWith("b")).map((c) => parseInt(c!.slice(1)));
     ups.forEach((n, i) => i > 0 && expect(n).toBe(Math.max(0, ups[i - 1] - 50)));
     const hrefs = await cards(page).evaluateAll((as) => as.map((a) => a.getAttribute("href")));
     expect(new Set(hrefs).size).toBe(hrefs.length);
   });
 
   test("azLateReplyForOldLetterIsDropped", async ({ page }) => {
-    await open(page, MOVIES, (a) => {
+    const api = await open(page, MOVIES, (a) => {
       a.generate(5000);
       a.delayWhen("from", "C", 1000);
     });
@@ -323,7 +341,7 @@ test.describe("library page", () => {
     await letter(page, "C").click();
     await letter(page, "M").click();
     await expect(cell(page, M).getByRole("link", { name: /^Generated 2408/ })).toBeInViewport();
-    await page.waitForTimeout(1200); // C's reply has arrived by now
+    await quiet(page, api); // C's reply has arrived and been handled
     await expect(cell(page, M).getByRole("link", { name: /^Generated 2408/ })).toBeInViewport();
     await expect(cards(page).filter({ hasText: "Generated 0556" })).toHaveCount(0); // C's first title (index 555) never shows
   });
@@ -346,7 +364,7 @@ test.describe("library page", () => {
     const jumped = cell(page, M).getByRole("link");
     await expect(jumped).toBeInViewport();
     const ups = () => itemRequests(api).filter((c) => c.query.includes("cursor=b")).length;
-    await page.waitForTimeout(600); // the prefetch above the jump, if any, has settled
+    await quiet(page, api); // the prefetch above the jump, if any, has settled
     const n = ups();
     await jumped.focus(); // already in view: focusing it doesn't scroll
     // Every press lands on a loaded card (a placeholder has nothing to focus, so focus would fall to body).

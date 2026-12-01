@@ -409,13 +409,15 @@ const descendantFiles = `EXISTS (SELECT 1 FROM library_versions v JOIN library_f
 	AND f.state = 'present'`
 
 // canonicalQuery is the query a cursor is bound to: every ItemQuery field
-// except Cursor and Limit, with the effective sort.
+// except Cursor, Limit and From, with the effective sort. From only places the
+// first page, so cursors carry over between pages fetched with and without it;
+// F stays (always "") so cursors made before this keep their hash.
 func canonicalQuery(q ItemQuery, sort string) string {
 	b, err := json.Marshal(struct {
 		L, P, S, F, G, R, A string
 		YF, YT              *int
 		H                   *bool
-	}{q.LibraryID, q.ParentID, sort, q.From, q.Genre, q.Resolution, q.AudioLanguage, q.YearFrom, q.YearTo, q.HDR})
+	}{q.LibraryID, q.ParentID, sort, "", q.Genre, q.Resolution, q.AudioLanguage, q.YearFrom, q.YearTo, q.HDR})
 	if err != nil {
 		panic(err) // strings, ints and bools
 	}
@@ -706,6 +708,12 @@ func (s *Store) Items(ctx context.Context, g Grant, q ItemQuery) (contracts.Item
 				out.PrevCursor = edge(encodeCursorBefore, 0)
 			case jp != nil:
 				c := encodeCursorBefore(canon, jp...)
+				out.PrevCursor = &c
+			default: // an empty later page (titles retired since): load up from the cursor's item
+				c := encodeCursorBefore(canon, keys...)
+				if len(c) > maxCursor {
+					c = encodeCursorBefore(canon, keys[len(keys)-1])
+				}
 				out.PrevCursor = &c
 			}
 		}

@@ -90,6 +90,15 @@ export class FakeAPI {
     this.delays.push({ param, value, ms });
   }
 
+  // A generated-listing cursor: kind (c down, b up), position, and the query it belongs to. Like the server's, it is bound to
+  // the query minus from, cursor and limit, so a cursor sent with another filter or sort is a 400 (#188).
+  static cursor(kind: "b" | "c", n: number, q: URLSearchParams): string {
+    const canon = [...q].filter(([k]) => !["from", "cursor", "limit"].includes(k)).map(([k, v]) => `${k}=${v}`).sort().join("&");
+    let h = 0;
+    for (const ch of canon) h = (h * 31 + ch.charCodeAt(0)) | 0;
+    return `${kind}${n}.${(h >>> 0).toString(36)}`;
+  }
+
   of(method: string, suffix: string): Call[] {
     return this.calls.filter((c) => c.method === method && c.path.endsWith(suffix));
   }
@@ -165,18 +174,20 @@ export class FakeAPI {
             };
             const range = (lo: number, hi: number) => Array.from({ length: Math.max(hi - lo, 0) }, (_, i) => item(lo + i));
             const cursor = q.get("cursor");
+            const at = (kind: "b" | "c", n: number) => FakeAPI.cursor(kind, n, q);
+            if (cursor && cursor !== at(cursor[0] as "b" | "c", parseInt(cursor.slice(1)))) return await error(400, "invalid_request");
             if (cursor?.startsWith("b")) {
-              const n = Number(cursor.slice(1));
+              const n = parseInt(cursor.slice(1));
               const lo = Math.max(-g.head, n - 50);
-              return await json(200, { items: range(lo, n), nextCursor: `c${n}`, prevCursor: lo > -g.head ? `b${lo}` : null, total: null, offset: null });
+              return await json(200, { items: range(lo, n), nextCursor: at("c", n), prevCursor: lo > -g.head ? at("b", lo) : null, total: null, offset: null });
             }
             const from = q.get("from");
-            const start = cursor ? Number(cursor.slice(1)) : from ? Math.min(letterAt(LETTERS.indexOf(from)), g.total) : -g.head;
+            const start = cursor ? parseInt(cursor.slice(1)) : from ? Math.min(letterAt(LETTERS.indexOf(from)), g.total) : -g.head;
             const end = Math.min(start + 50, g.total);
             return await json(200, {
               items: range(start, end),
-              nextCursor: end < g.total ? `c${end}` : null,
-              prevCursor: start > -g.head ? `b${start}` : null,
+              nextCursor: end < g.total ? at("c", end) : null,
+              prevCursor: start > -g.head ? at("b", start) : null,
               total: cursor ? null : g.total + g.head,
               offset: from && !cursor ? start + g.head : null,
             });

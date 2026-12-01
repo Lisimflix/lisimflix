@@ -686,7 +686,7 @@
           "items": { "type": "array", "items": { "$ref": "#/components/schemas/ItemSummary" } },
           "nextCursor": { "type": ["string", "null"], "minLength": 1 },
           "prevCursor": { "type": ["string", "null"], "minLength": 1, "maxLength": 512, "description": "Loads the page immediately before this one, in the same order; pass it as `cursor`. Only title-sorted listings have one; null when nothing comes before and in every other order." },
-          "offset": { "type": ["integer", "null"], "format": "int64", "minimum": 0, "description": "Titles in the listing before this page's first item. An integer on a first page requested with `from` (no cursor); null otherwise." },
+          "offset": { "type": ["integer", "null"], "format": "int64", "minimum": 0, "description": "Titles in the listing before this page's position (its first item, or the end of the list for an empty page). An integer on a first page requested with `from` (no cursor); null otherwise." },
           "total": { "type": ["integer", "null"], "format": "int64", "minimum": 0, "description": "Items after permission and filters (no leaks through counts); `from` doesn't change it. An integer on the first page of a listItems call (no cursor); null on later pages and for continue-watching and next-up." }
         }
       },
