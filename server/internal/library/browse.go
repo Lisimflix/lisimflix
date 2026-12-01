@@ -709,12 +709,6 @@ func (s *Store) Items(ctx context.Context, g Grant, q ItemQuery) (contracts.Item
 			case jp != nil:
 				c := encodeCursorBefore(canon, jp...)
 				out.PrevCursor = &c
-			default: // an empty later page (titles retired since): load up from the cursor's item
-				c := encodeCursorBefore(canon, keys...)
-				if len(c) > maxCursor {
-					c = encodeCursorBefore(canon, keys[len(keys)-1])
-				}
-				out.PrevCursor = &c
 			}
 		}
 		return rows.Err()

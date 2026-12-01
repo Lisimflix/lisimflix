@@ -547,7 +547,7 @@ export interface components {
         ItemPage: {
             items: components["schemas"]["ItemSummary"][];
             nextCursor: string | null;
-            /** @description Loads the page immediately before this one, in the same order; pass it as `cursor`. Only title-sorted listings have one; null when nothing comes before and in every other order. */
+            /** @description Loads the page immediately before this one, in the same order; pass it as `cursor`. Only title-sorted listings have one; null in every other order, when nothing comes before, and on an empty page reached with a nextCursor (reload the first page instead). */
             prevCursor: string | null;
             /**
              * Format: int64

@@ -532,32 +532,6 @@ func TestPrevCursorOnForwardPages(t *testing.T) {
 	}
 }
 
-func TestPrevCursorOnEmptyLaterPage(t *testing.T) {
-	e := newBrowse(t)
-	lib := e.library("Movies", "movies", []string{"Movies"},
-		"Movies/A (2001)/A (2001).mkv", "Movies/B (2002)/B (2002).mkv", "Movies/C (2003)/C (2003).mkv")
-	q := ItemQuery{LibraryID: lib.ID, Limit: 2}
-	p1 := e.items(grantAll, q)
-	if p1.NextCursor == nil {
-		t.Fatal("page 1 has no nextCursor")
-	}
-	// B and C are retired between pages: the next page comes back empty.
-	for _, x := range []string{"B", "C"} {
-		if _, err := e.s.db.Exec(`DELETE FROM library_items WHERE id = ?`, e.itemID(x)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	q.Cursor = *p1.NextCursor
-	p2 := e.items(grantAll, q)
-	if len(p2.Items) != 0 || p2.NextCursor != nil || p2.PrevCursor == nil {
-		t.Fatalf("empty later page %+v", p2)
-	}
-	q.Cursor = *p2.PrevCursor
-	if got := titles(e.items(grantAll, q)); !reflect.DeepEqual(got, []string{"A"}) {
-		t.Fatalf("up from the empty page %v", got)
-	}
-}
-
 func TestOffsetCountsOnlyFilteredTitles(t *testing.T) {
 	e := newBrowse(t)
 	lib := e.library("Movies", "movies", []string{"Movies"},
