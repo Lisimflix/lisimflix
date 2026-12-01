@@ -2,7 +2,7 @@
 # Lisimflix image: amd64, non-root, no shell. Ships ffprobe (LIB-1), no encoder yet.
 # Build with `make image`. Bases are pinned by digest.
 
-FROM node:24.22.1-trixie@sha256:f1e034976f948cf212ef1f659c12e5dd58ac7eab947831813e81a62401ca38be AS web
+FROM node:24.22.2-trixie@sha256:5c6e2e57d7dd6652ce6f087ba0328312059d7c77f93baa8751865dbf103f1acb AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
@@ -18,7 +18,7 @@ RUN set -e; for d in $(npm ls --omit=dev --all --parseable | tail -n +2) "$PWD/n
       cat $f; echo; \
     done > /src/web/THIRD_PARTY_LICENSES
 
-FROM golang:1.27.3-trixie@sha256:fbb7ae40b62ff8afe31662df570d39b4f5052ac32b90dae8e60d7657a20a74f4 AS build
+FROM golang:1.27.3-trixie@sha256:af1bfc2614ebb1dbd31af514b78740fd678850e76498762b425ecee4c5c6ea80 AS build
 WORKDIR /src/server
 COPY server/go.mod server/go.sum ./
 RUN go mod download

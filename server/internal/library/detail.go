@@ -71,16 +71,15 @@ func (s *Store) Item(ctx context.Context, g Grant, itemID string) (contracts.Ite
 // missing is left out while the item has a present version on a root that
 // isn't offline (decision 2). Labels are numbered here, by rank among the
 // listed versions of the same label (decision 6e's fold), so the first copy
-// reads plain. Streams and the container come from the stored probe (none
-// before the first probe); fileName is the file's bare name for admins and
+// reads plain. Streams and the container come from the stored probe (none until
+// the file's current revision is probed); fileName is the file's bare name for admins and
 // null for everyone else. Segment is set only for an episode sharing its file
-// with other episodes of its season, and only from a probe of the file's
-// current revision (decision 6d).
+// with other episodes of its season.
 func (s *Store) itemVersions(ctx context.Context, tx *sql.Tx, g Grant, itemID string) ([]contracts.MediaVersion, error) {
 	// The hide rule sits in WHERE so hidden versions use up no rank.
-	rows, err := tx.QueryContext(ctx, `SELECT v.id, v.file_id, v.label, CASE WHEN f.duration_ms > 0 THEN f.duration_ms END,
-		f.size, f.mtime_ns, f.path, f.probe_json, (f.state = 'present' AND r.state != 'offline'),
-		COALESCE(f.probe_size = f.size AND f.probe_mtime_ns = f.mtime_ns, 0), CASE WHEN i.kind = 'episode' THEN i.parent_id END,
+	rows, err := tx.QueryContext(ctx, `SELECT v.id, v.file_id, v.label, CASE WHEN f.duration_ms > 0 AND `+currentProbe+` THEN f.duration_ms END,
+		f.size, f.mtime_ns, f.path, CASE WHEN `+currentProbe+` THEN f.probe_json END, (f.state = 'present' AND r.state != 'offline'),
+		CASE WHEN i.kind = 'episode' THEN i.parent_id END,
 		ROW_NUMBER() OVER (PARTITION BY lower(v.label) ORDER BY `+versionOrderSQL+`)
 		FROM library_versions v JOIN library_files f ON f.id = v.file_id JOIN library_roots r ON r.id = f.root_id
 		JOIN library_items i ON i.id = v.item_id
@@ -103,18 +102,14 @@ func (s *Store) itemVersions(ctx context.Context, tx *sql.Tx, g Grant, itemID st
 		var v contracts.MediaVersion
 		var f fileCols
 		var label, season sql.NullString
-		var fresh bool
 		var rank int
 		if err := rows.Scan(&v.ID, &v.FileID, &label, &f.duration, &f.size, &f.mtime, &f.rel, &f.probeJSON, &v.Available,
-			&fresh, &season, &rank); err != nil {
+			&season, &rank); err != nil {
 			return nil, err
 		}
-		if label.Valid {
-			v.Label = &label.String
-		}
-		v.Label = displayLabel(v.Label, rank)
+		v.Label = displayLabel(versionLabel(label), rank)
 		r := s.fileVersion(&v, g, f)
-		if fresh && season.Valid && r != nil && len(r.Chapters) >= 2 {
+		if season.Valid && r != nil && len(r.Chapters) >= 2 {
 			shared = append(shared, located{len(out), season.String, r})
 		}
 		out = append(out, v)
@@ -141,8 +136,8 @@ func (s *Store) itemVersions(ctx context.Context, tx *sql.Tx, g Grant, itemID st
 // a missing one is left out unless its root is offline, so a renamed extra
 // doesn't list twice.
 func (s *Store) itemExtras(ctx context.Context, tx *sql.Tx, g Grant, itemID string) ([]contracts.Extra, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT x.id, x.type, x.title, x.file_id, CASE WHEN f.duration_ms > 0 THEN f.duration_ms END,
-		f.size, f.mtime_ns, f.path, f.probe_json, (f.state = 'present' AND r.state != 'offline')
+	rows, err := tx.QueryContext(ctx, `SELECT x.id, x.type, x.title, x.file_id, CASE WHEN f.duration_ms > 0 AND `+currentProbe+` THEN f.duration_ms END,
+		f.size, f.mtime_ns, f.path, CASE WHEN `+currentProbe+` THEN f.probe_json END, (f.state = 'present' AND r.state != 'offline')
 		FROM library_extras x JOIN library_items i ON i.id = x.item_id
 		JOIN library_files f ON f.id = x.file_id JOIN library_roots r ON r.id = f.root_id
 		WHERE x.item_id = ? AND i.kind IN ('movie', 'show') AND `+liveVersion+` AND (f.state = 'present' OR r.state = 'offline')
@@ -215,4 +210,20 @@ func fileName(rel string) *string {
 		return nil
 	}
 	return &name
+}
+
+// maxLabel is the contract's MediaVersion.label limit, in characters.
+const maxLabel = 100
+
+// versionLabel is a stored label as the contract allows it: null when absent
+// or empty, else at most maxLabel characters (#168).
+func versionLabel(l sql.NullString) *string {
+	if !l.Valid || l.String == "" {
+		return nil
+	}
+	label := l.String
+	if r := []rune(label); len(r) > maxLabel {
+		label = string(r[:maxLabel])
+	}
+	return &label
 }

@@ -1,9 +1,11 @@
 package library
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -342,15 +344,15 @@ func TestItemVersionsSharedFile(t *testing.T) {
 	}
 }
 
-// Decision 6d: a stale probe still serves the container and streams but not
-// the segment, which needs the probe to match the file's revision.
+// A stale probe serves nothing from it (#181's contract: container is ""
+// until the current revision is probed), so no segment either.
 func TestItemVersionsStaleProbeHasNoSegment(t *testing.T) {
 	e, ep1, _ := sharedFile(t)
 	if _, err := e.s.db.Exec(`UPDATE library_files SET probe_size = probe_size + 1`); err != nil {
 		t.Fatal(err)
 	}
 	vs := e.s.versionsOf(t, grantAll, ep1)
-	if len(vs) != 1 || vs[0].Segment != nil || vs[0].Container != "matroska,webm" || len(vs[0].Video) != 1 {
+	if len(vs) != 1 || vs[0].Segment != nil || vs[0].Container != "" || len(vs[0].Video) != 0 || vs[0].DurationMs != nil {
 		t.Fatalf("stale probe: %+v", vs)
 	}
 }
@@ -605,5 +607,23 @@ func TestItemExtrasTitleOrderIgnoresCase(t *testing.T) {
 	xs := e.s.extrasOf(t, grantAll, e.itemID("Show"))
 	if len(xs) != 2 || xs[0].Title != "behind the camera" || xs[1].Title != "Zebra Unit" {
 		t.Fatalf("extras %+v", xs)
+	}
+}
+
+// #168: the store logs through the logger serve gives it; building the API
+// doesn't swap it.
+func TestStoreLogsThroughItsOwnLogger(t *testing.T) {
+	e := newBrowse(t)
+	filmLibrary(e)
+	id := e.itemID("Film")
+	var storeLog, apiLog bytes.Buffer
+	e.s.SetLogger(slog.New(slog.NewTextHandler(&storeLog, nil)))
+	NewAPI(e.s, func(contracts.Principal) Grant { return grantAll }, slog.New(slog.NewTextHandler(&apiLog, nil)))
+	if _, err := e.s.db.Exec(`UPDATE library_files SET probe_json = '{not json'`); err != nil {
+		t.Fatal(err)
+	}
+	e.detail(grantAll, id)
+	if !strings.Contains(storeLog.String(), "library.probe_corrupt") || apiLog.Len() != 0 {
+		t.Fatalf("store log %q, api log %q", storeLog.String(), apiLog.String())
 	}
 }

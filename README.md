@@ -15,6 +15,7 @@ Library scanning (LIB-2) is being built: `lisimflix library add` registers a fol
 anime, and the server keeps it scanned and probed for the browse app. Several versions of a title
 (1080p, 4K, a director's cut) stay under one item, and extras such as trailers attach to their movie or
 show (LIB-3). The admin screens follow (LIB-2d).
+`lisimflix hook add` connects Sonarr or Radarr, so imports are scanned at once (LIB-4).
 
 To run it, see [`deploy/README.md`](deploy/README.md). M1 is for one viewer on a trusted
 private network only, over plain HTTP.
@@ -30,7 +31,7 @@ private network only, over plain HTTP.
 | `docs/design/` | Approved visual references (UI-2 mockups and logo) |
 | `deploy/` | Container compose file and run guide |
 | `server/` | Go server |
-| `web/` | React + Vite web app (`web/src/{app,browse,ui,player}`) |
+| `web/` | React + Vite web app (`web/src/{api,app,browse,ui,player}`) |
 | `testdata/` | Synthetic fixtures (no real media) |
 | `.claude/skills/` | Claude Code skills for this repo (`repo-check`: status of every open PR and issue) |
 
@@ -51,6 +52,9 @@ changing `docs/contracts/openapi.json`.
 
 Tests that need real ffmpeg/ffprobe use the `integration` build tag and run only on request,
 e.g. `go -C server test -tags integration ./internal/library/` (needs both on `PATH`).
+The catalogue scale run (LIB-2c, synthetic library, no media needed) uses the `scale` tag, also on
+request: `go -C server test -tags scale -run TestCatalogueAtScale -v -timeout 40m ./internal/library/`
+(results in `docs/testing/lib-2c-scale-results.md`).
 
 ## Contributing
 
