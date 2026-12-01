@@ -17,6 +17,7 @@ provider keys or personal data here.
 | `libraries.json` | `LibraryList` | A movie library (idle scan, `partial` availability) and an anime library (scanning, 1,204 of 3,410 files, `available`) |
 | `items-movies.json` | `ItemPage` | A first page (`total` 412, a next page): a partly watched movie with a resume position (`matched` null), and an unmatched movie whose file is offline (`matched` and `available` false) |
 | `items-episodes.json` | `ItemPage` | A later page (`total` null): episodes 1–2 of a season, with `showTitle` and `seasonIndex`. Both live in one file with unknown boundaries, so neither has a duration; episode 1 was marked watched by hand |
+| `items-jump.json` | `ItemPage` | A first page requested with `from` (M): one movie, `offset` 412 titles before it, `prevCursor` back and `nextCursor` forward, `total` 1000 |
 | `item-movie.json` | `ItemDetail` | A movie with two versions: a 1080p MP4 and a 4K HDR10 Director's Cut with TrueHD Atmos (audio `profile`), an untagged AC-3 track with no profile and forced PGS subtitles. Version 2 is offline. A viewer's response: both `fileName`s are null. Also `communityRating`, `directors` and `studios` |
 | `item-movie-admin.json` | `ItemDetail` | The same movie as an admin sees it: both versions carry a bare `fileName` |
 | `item-episode-shared-file.json` | `ItemDetail` | Episode 2: its version's file (`fil-synthetic-0003`) also holds episode 1, and `segment` is null because the boundaries are unknown |

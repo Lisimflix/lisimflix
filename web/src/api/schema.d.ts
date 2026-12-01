@@ -547,9 +547,16 @@ export interface components {
         ItemPage: {
             items: components["schemas"]["ItemSummary"][];
             nextCursor: string | null;
+            /** @description Loads the page immediately before this one, in the same order; pass it as `cursor`. Only title-sorted listings have one; null when nothing comes before and in every other order. */
+            prevCursor: string | null;
             /**
              * Format: int64
-             * @description Items after permission and filters (no leaks through counts). An integer on the first page of a listItems call (no cursor); null on later pages and for continue-watching and next-up.
+             * @description Titles in the listing before this page's first item. An integer on a first page requested with `from` (no cursor); null otherwise.
+             */
+            offset: number | null;
+            /**
+             * Format: int64
+             * @description Items after permission and filters (no leaks through counts); `from` doesn't change it. An integer on the first page of a listItems call (no cursor); null on later pages and for continue-watching and next-up.
              */
             total: number | null;
         };
@@ -733,14 +740,14 @@ export interface components {
         /** @description Signature bound to playback ID, auth session, account/profile, item, version and source revision; not authority without the live session */
         Grant: string;
         ItemId: string;
-        /** @description nextCursor from the previous page; opaque */
+        /** @description nextCursor or prevCursor from a page of the same query; opaque */
         Cursor: string;
         Limit: number;
         LibraryIdQuery: string;
         LibraryIdPath: string;
         /** @description title: A→Z; added and year: newest first */
         Sort: "title" | "added" | "year";
-        /** @description A–Z jump; only with sort=title. Send # percent-encoded as %23. */
+        /** @description A–Z jump; only with sort=title. The first page starts at the first title in that letter (or the start of the list for #); titles before it stay reachable through prevCursor. Send # percent-encoded as %23. */
         From: string;
         Genre: string;
         /** @description 400 invalid_request if greater than yearTo */
@@ -1198,7 +1205,7 @@ export interface operations {
     listLibraries: {
         parameters: {
             query?: {
-                /** @description nextCursor from the previous page; opaque */
+                /** @description nextCursor or prevCursor from a page of the same query; opaque */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
             };
@@ -1250,7 +1257,7 @@ export interface operations {
     listContinueWatching: {
         parameters: {
             query?: {
-                /** @description nextCursor from the previous page; opaque */
+                /** @description nextCursor or prevCursor from a page of the same query; opaque */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
             };
@@ -1277,7 +1284,7 @@ export interface operations {
     listNextUp: {
         parameters: {
             query?: {
-                /** @description nextCursor from the previous page; opaque */
+                /** @description nextCursor or prevCursor from a page of the same query; opaque */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
             };
@@ -1308,7 +1315,7 @@ export interface operations {
                 parentId?: components["parameters"]["ParentIdQuery"];
                 /** @description title: A→Z; added and year: newest first */
                 sort?: components["parameters"]["Sort"];
-                /** @description A–Z jump; only with sort=title. Send # percent-encoded as %23. */
+                /** @description A–Z jump; only with sort=title. The first page starts at the first title in that letter (or the start of the list for #); titles before it stay reachable through prevCursor. Send # percent-encoded as %23. */
                 from?: components["parameters"]["From"];
                 genre?: components["parameters"]["Genre"];
                 /** @description 400 invalid_request if greater than yearTo */
@@ -1322,7 +1329,7 @@ export interface operations {
                 audioLanguage?: components["parameters"]["AudioLanguage"];
                 /** @description Reads DATA-1's data; 400 invalid_request until DATA-1 is live */
                 watched?: components["parameters"]["Watched"];
-                /** @description nextCursor from the previous page; opaque */
+                /** @description nextCursor or prevCursor from a page of the same query; opaque */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
             };
@@ -1375,7 +1382,7 @@ export interface operations {
     listProfiles: {
         parameters: {
             query?: {
-                /** @description nextCursor from the previous page; opaque */
+                /** @description nextCursor or prevCursor from a page of the same query; opaque */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
             };

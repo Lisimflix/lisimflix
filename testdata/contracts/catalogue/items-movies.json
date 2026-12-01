@@ -66,5 +66,7 @@
     }
   ],
   "nextCursor": "cur-synthetic-0002",
+  "prevCursor": null,
+  "offset": null,
   "total": 412
 }
