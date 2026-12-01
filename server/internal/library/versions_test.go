@@ -998,3 +998,34 @@ func TestReturnedMultiEpisodeFileIsPlacedAgain(t *testing.T) {
 		t.Fatalf("E1 versions %+v, want %s placed again", v, both)
 	}
 }
+
+// #239: re-flagging a kept version against the same version keeps it kept;
+// against another version it is flagged again.
+func TestSetFlagKeepsKeptAgainstSameVersion(t *testing.T) {
+	s, _, sc, l := movieLib(t, heat1080, heatRepack, heatProper)
+	scan(t, sc, l.Roots[0].ID)
+	v := s.vers(t, heatKey)
+	ctx := context.Background()
+	if err := s.KeepVersions(ctx, v[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	reflag := func(of, want string) {
+		t.Helper()
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if err := setFlag(ctx, tx, v[1].ID, of); err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.vers(t, heatKey)[1].State; got != want {
+			t.Fatalf("re-flagged against %s: state %q, want %q", of, got, want)
+		}
+	}
+	reflag(v[0].ID, "kept")
+	reflag(v[2].ID, "flagged")
+}

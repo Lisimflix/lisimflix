@@ -81,14 +81,16 @@ func flagTarget(vs []ver, label string, below int, skip string) string {
 	return best.id
 }
 
-// setFlag flags versionID against ofID. It is an upsert: a version that was
-// kept and is numbered again is flagged again.
+// setFlag flags versionID against ofID. It is an upsert: a kept version stays
+// kept while it is flagged against the same version, and is flagged again
+// against another (#239).
 func setFlag(ctx context.Context, tx *sql.Tx, versionID, ofID string) error {
 	if ofID == "" {
 		return nil
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO library_version_flags(version_id, of_id, state) VALUES(?, ?, 'flagged')
-		ON CONFLICT(version_id) DO UPDATE SET of_id = excluded.of_id, state = 'flagged'`, versionID, ofID)
+		ON CONFLICT(version_id) DO UPDATE SET of_id = excluded.of_id,
+			state = CASE WHEN of_id = excluded.of_id THEN state ELSE 'flagged' END`, versionID, ofID)
 	return err
 }
 
