@@ -333,17 +333,17 @@ func (o itemOrder) predicate(k []any) (string, []any) {
 	return "(" + strings.Join(o.keys, ", ") + ") > (" + placeholders(len(k)) + ")", k
 }
 
-// valid reports whether cursor keys have the order's shape.
-// before is the predicate for the rows sorting before k; defined for orderTitle only.
+// before is the predicate for the rows sorting before k (title order's keys, ascending only).
 func (o itemOrder) before(k []any) (string, []any) {
 	return "(" + strings.Join(o.keys, ", ") + ") < (" + placeholders(len(k)) + ")", k
 }
 
-// reversed is the order read upward; defined for orderTitle only.
+// reversed is the keys descending, for reading upward (title order only).
 func (o itemOrder) reversed() string {
 	return strings.Join(o.keys, " DESC, ") + " DESC"
 }
 
+// valid reports whether cursor keys have the order's shape.
 func (o itemOrder) valid(k []any) bool {
 	if len(k) != len(o.kinds) {
 		return false
