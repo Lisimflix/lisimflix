@@ -9,6 +9,7 @@ const catalogue = (name: string) =>
   JSON.parse(readFileSync(new URL(`../../testdata/contracts/catalogue/${name}`, import.meta.url), "utf8"));
 
 export const PASSWORD = "fixture-only-password";
+const LETTERS = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
 
 // Item n (1-based) of the generated big library: "Generated 0300" is card #300.
 export function generatedItem(n: number) {
@@ -49,7 +50,9 @@ export class FakeAPI {
   inFlight = 0;
   maxInFlight = 0;
   // generate(): a big library of generated items, 50 per page, total on the first page only.
-  private generated: { libraryId: string; total: number; delayMs: number } | null = null;
+  // Positions are -head…total-1: addFirst() puts titles at negative positions, so cursors (positions) stay put like the server's keyset ones.
+  private generated: { libraryId: string; total: number; delayMs: number; head: number } | null = null;
+  private delays: { param: string; value: string; ms: number }[] = [];
 
   // Replaced bodies (or bare statuses) by pathname; see set().
   private fixed = new Map<string, unknown>();
@@ -69,7 +72,17 @@ export class FakeAPI {
   }
 
   generate(total: number, libraryId = "lib-synthetic-movies", delayMs = 0) {
-    this.generated = { libraryId, total, delayMs };
+    this.generated = { libraryId, total, delayMs, head: 0 };
+  }
+
+  // Adds n titles before every generated one (a scan finding titles above the loaded window).
+  addFirst(n: number) {
+    this.generated!.head += n;
+  }
+
+  // Holds generated items responses whose request has param=value, on top of delayMs.
+  delayWhen(param: string, value: string, ms: number) {
+    this.delays.push({ param, value, ms });
   }
 
   of(method: string, suffix: string): Call[] {
@@ -135,20 +148,41 @@ export class FakeAPI {
         if (g && q.get("libraryId") === g.libraryId) {
           this.maxInFlight = Math.max(this.maxInFlight, ++this.inFlight);
           try {
-            await new Promise((r) => setTimeout(r, g.delayMs));
+            const extra = this.delays.filter((d) => q.get(d.param) === d.value).reduce((a, d) => a + d.ms, 0);
+            await new Promise((r) => setTimeout(r, g.delayMs + extra));
+            // A letter starts at position total*idx/27 of the "#A…Z" rail; sort titles follow, so the list stays alphabetical.
+            const letterAt = (k: number) => (k === 0 ? -g.head : Math.floor((g.total * k) / 27));
+            const item = (p: number) => {
+              if (p < 0) return { ...generatedItem(1), id: `new-${String(p + g.head + 1).padStart(4, "0")}`, title: `Added ${String(p + g.head + 1).padStart(4, "0")}`, sortTitle: `0 added ${String(p + g.head + 1).padStart(4, "0")}` };
+              let k = 26;
+              while (k > 0 && letterAt(k) > p) k--;
+              return { ...generatedItem(p + 1), sortTitle: `${k ? LETTERS[k].toLowerCase() : "0"} generated ${String(p + 1).padStart(4, "0")}` };
+            };
+            const range = (lo: number, hi: number) => Array.from({ length: Math.max(hi - lo, 0) }, (_, i) => item(lo + i));
             const cursor = q.get("cursor");
-            const start = cursor ? Number(cursor.slice(1)) : 0;
-            const count = Math.min(50, g.total - start);
-            const items = Array.from({ length: count }, (_, i) => generatedItem(start + i + 1));
-            return await json(200, { items, nextCursor: start + count < g.total ? `c${start + count}` : null, total: cursor ? null : g.total });
+            if (cursor?.startsWith("b")) {
+              const n = Number(cursor.slice(1));
+              const lo = Math.max(-g.head, n - 50);
+              return await json(200, { items: range(lo, n), nextCursor: `c${n}`, prevCursor: lo > -g.head ? `b${lo}` : null, total: null, offset: null });
+            }
+            const from = q.get("from");
+            const start = cursor ? Number(cursor.slice(1)) : from ? Math.min(letterAt(LETTERS.indexOf(from)), g.total) : -g.head;
+            const end = Math.min(start + 50, g.total);
+            return await json(200, {
+              items: range(start, end),
+              nextCursor: end < g.total ? `c${end}` : null,
+              prevCursor: start > -g.head ? `b${start}` : null,
+              total: cursor ? null : g.total + g.head,
+              offset: from && !cursor ? start + g.head : null,
+            });
           } finally {
             this.inFlight--;
           }
         }
-        if (q.get("parentId") === "shw-synthetic-0001") return json(200, { items: [season()], nextCursor: null, total: null });
+        if (q.get("parentId") === "shw-synthetic-0001") return json(200, { items: [season()], nextCursor: null, prevCursor: null, total: null, offset: null });
         if (q.has("parentId")) return json(200, catalogue("items-episodes.json"));
         // Later pages of the fixture listing are empty, with total null as the contract says.
-        if (q.has("cursor")) return json(200, { items: [], nextCursor: null, total: null });
+        if (q.has("cursor")) return json(200, { items: [], nextCursor: null, prevCursor: null, total: null, offset: null });
         return json(200, catalogue("items-movies.json"));
       }
       if (call.method === "PUT" && call.path.endsWith("/watched")) {

@@ -2,10 +2,15 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 
 export interface VirtualGridProps<T extends { id: string }> {
   items: T[];
+  start?: number; // global index of items[0]: the loaded window may begin anywhere in the list
   total: number | null;
   hasMore: boolean;
+  hasPrev?: boolean;
   loading: boolean;
   loadMore: () => void;
+  loadPrev?: () => void;
+  anchor?: number | null; // a global index to scroll to the top of the viewport, once per change
+  shift?: number; // slots the window moved on a rebase; the scroll is corrected once
   renderCard: (item: T, index: number) => ReactNode;
   cardWidth?: number;
   gap?: number;
@@ -18,7 +23,7 @@ interface Metrics { width: number; top: number; scrollY: number; vh: number }
 
 // Window-scroll virtual grid: only the rows near the viewport are in the DOM, inside a spacer sized from `total`.
 export function VirtualGrid<T extends { id: string }>({
-  items, total, hasMore, loading, loadMore, renderCard,
+  items, start = 0, total, hasMore, hasPrev = false, loading, loadMore, loadPrev, anchor = null, shift = 0, renderCard,
   cardWidth = 180, gap = 16, cardAspect = 1.5, captionHeight = 52, overscanRows = 2,
 }: VirtualGridProps<T>) {
   const ref = useRef<HTMLDivElement>(null);
@@ -26,6 +31,8 @@ export function VirtualGrid<T extends { id: string }>({
   const active = useRef(0); // roving tabindex: the one card in the tab order
   const focused = useRef<number | null>(null); // index of the card holding focus; its row stays rendered outside the window
   const [m, setM] = useState<Metrics>({ width: 0, top: 0, scrollY: 0, vh: 0 });
+  const anchored = useRef<number | null>(null);
+  const prev = useRef({ start, items, width: 0, top: 0 }); // last render's window and the index at the viewport top
 
   const measure = () => {
     const el = ref.current;
@@ -47,17 +54,40 @@ export function VirtualGrid<T extends { id: string }>({
   const cardW = (m.width - gap * (cols - 1)) / cols;
   const rowH = cardW * cardAspect + captionHeight + gap;
   // Once the last page is in, items is the whole list: a total that counted items since gone must not leave empty cells.
-  const count = hasMore ? Math.max(total ?? 0, items.length) : items.length;
+  const count = hasMore ? Math.max(total ?? 0, start + items.length) : start + items.length;
   const rows = Math.ceil(count / cols);
   const rel = m.scrollY - m.top;
   const clamp = (n: number) => Math.min(Math.max(n, 0), Math.max(rows - 1, 0));
   const first = m.width ? clamp(Math.floor(rel / rowH) - overscanRows) : 0;
   const last = m.width ? clamp(Math.floor((rel + m.vh) / rowH) + overscanRows) : 0;
-  const loadedRows = Math.ceil(items.length / cols);
+  const loadedRows = Math.ceil((start + items.length) / cols);
+  const startRow = Math.floor(start / cols);
 
-  // Runs every render; loadMore itself refuses while a load is pending.
+  // Runs every render; loadMore and loadPrev themselves refuse while a load is pending.
   useEffect(() => {
     if (m.width && hasMore && !loading && last >= loadedRows - 3) loadMore();
+    if (m.width && hasPrev && !loading && first <= startRow + 3) loadPrev?.();
+  });
+
+  // Scroll corrections, each once: a new anchor, a rebased window (its cards moved slots), a width change (keep the top card).
+  useLayoutEffect(() => {
+    const p = prev.current;
+    const top = (ref.current?.getBoundingClientRect().top ?? 0) + window.scrollY; // m.top can predate this render's layout, e.g. a skeleton above
+    if (anchor === null) anchored.current = null;
+    if (m.width && anchor !== null && anchored.current !== anchor) {
+      anchored.current = anchor;
+      window.scrollTo(0, top + Math.floor(anchor / cols) * rowH);
+    } else if (m.width && shift && items !== p.items) {
+      window.scrollBy(0, (Math.floor((p.start + shift) / cols) - Math.floor(p.start / cols)) * rowH);
+    } else if (m.width && p.width && m.width !== p.width && p.top > 0) { // above the grid (p.top 0) a resize needs nothing
+      window.scrollTo(0, top + Math.floor(p.top / cols) * rowH);
+    }
+    const resized = p.width && m.width !== p.width;
+    // The card to keep at the top on a resize: the jumped-to one while its row is at the top, else the top row's first.
+    // m.scrollY is stale right after a resize correction, so the old one is kept until the next measure.
+    const topRow = Math.max(0, Math.round((m.scrollY - m.top) / rowH));
+    const topIndex = anchor !== null && Math.floor(anchor / cols) === topRow ? anchor : topRow * cols;
+    prev.current = { start, items, width: m.width, top: resized ? p.top : topIndex };
   });
 
   // A focus target on a row that wasn't rendered yet: focus it once the scroll has rendered it.
@@ -93,7 +123,7 @@ export function VirtualGrid<T extends { id: string }>({
     const delta = ({ ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols, ArrowUp: -cols } as Record<string, number>)[e.key];
     if (!from || delta === undefined || e.altKey || e.ctrlKey || e.metaKey) return;
     e.preventDefault();
-    const to = Math.min(Math.max(Number(from.dataset.index) + delta, 0), items.length - 1);
+    const to = Math.min(Math.max(Number(from.dataset.index) + delta, start), start + items.length - 1); // loaded cards only
     pending.current = to;
     const cell = ref.current?.querySelector<HTMLElement>(`[data-index="${to}"]`);
     if (cell) {
@@ -105,19 +135,19 @@ export function VirtualGrid<T extends { id: string }>({
   }
 
   // The window's rows, plus the focused card's row when it has scrolled out, so focus never falls to body.
-  const start = first * cols;
+  const lo = first * cols;
   const end = Math.min((last + 1) * cols, count);
-  const indices = Array.from({ length: Math.max(end - start, 0) }, (_, k) => start + k);
-  if (focused.current !== null && focused.current < count && (focused.current < start || focused.current >= end)) {
+  const indices = Array.from({ length: Math.max(end - lo, 0) }, (_, k) => lo + k);
+  if (focused.current !== null && focused.current < count && (focused.current < lo || focused.current >= end)) {
     const row = Math.floor(focused.current / cols) * cols;
     const extra = Array.from({ length: Math.min(cols, count - row) }, (_, k) => row + k);
-    indices.splice(focused.current < start ? 0 : indices.length, 0, ...extra);
+    indices.splice(focused.current < lo ? 0 : indices.length, 0, ...extra);
   }
   const style = { "--caption": `${captionHeight}px`, "--aspect": `1 / ${cardAspect}` } as CSSProperties;
   return (
     <div ref={ref} className="vgrid" style={{ ...style, height: Math.max(rows * rowH - gap, 0) }} onKeyDown={onKeyDown} onFocus={onFocus} onBlur={onBlur}>
       {m.width > 0 && indices.map((i) => {
-        const item = items[i];
+        const item = i >= start ? items[i - start] : undefined;
         // One flat, absolutely placed list, so a cell keeps its DOM node (and focus) as the window moves.
         return (
           <div key={item ? item.id : `ph-${i}`} data-index={i} className="cell" style={{ top: Math.floor(i / cols) * rowH, left: (i % cols) * (cardW + gap), width: cardW }}>
