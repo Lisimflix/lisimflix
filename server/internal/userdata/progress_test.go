@@ -352,6 +352,16 @@ func TestSeekToEndOfUnplayedItem(t *testing.T) {
 	if r := e.play(s, stop, seq+1, 100_000); !r.Accepted || r.State.Resume == nil || r.State.Resume.PositionMs != 40_000 {
 		t.Fatalf("stop at end moved resume: %s %+v", reason(r), r.State.Resume)
 	}
+	// A late stop just behind a seek landing past 95% counts from the landing.
+	b := sess("s2", r1)
+	bseq := e.ticks(b, 1, 0, 40_000)
+	from = 40_000
+	if r, _ := e.st.Apply(context.Background(), "p1", b, contracts.ProgressEvent{Sequence: bseq, Kind: seek, PositionMs: 95_500, FromPositionMs: &from}); !r.Accepted {
+		t.Fatal("seek to 95.5% rejected")
+	}
+	if r := e.play(b, stop, bseq+1, 94_600); !r.Accepted || r.State.Resume == nil || r.State.Resume.PositionMs != 40_000 {
+		t.Fatalf("late stop after seek past 95%% moved resume: %s %+v", reason(r), r.State.Resume)
+	}
 	items, _, err := e.st.ContinueWatching(context.Background(), "p1", 10, nil)
 	if err != nil || len(items) != 1 || items[0].ItemID != "item" {
 		t.Fatalf("continue watching = %+v %v", items, err)
@@ -487,6 +497,10 @@ func TestLatePauseAfterAutoWatchedKeepsResumeCleared(t *testing.T) {
 	}
 	if r := e.play(s, pause, seq+1, 94_400); !r.Accepted || r.State.Resume != nil {
 		t.Fatalf("late pause wrote resume: %s %+v", reason(r), r.State.Resume)
+	}
+	// A second late pause counts from the highest position (95,000), not the last (94,400).
+	if r := e.play(s, pause, seq+2, 94_200); !r.Accepted || r.State.Resume != nil {
+		t.Fatalf("second late pause wrote resume: %s %+v", reason(r), r.State.Resume)
 	}
 }
 

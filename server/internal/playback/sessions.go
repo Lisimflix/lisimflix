@@ -320,9 +320,13 @@ func (s *Server) Session(p contracts.Principal, id string) (SessionRef, error) {
 
 // unreadable reports a permission or I/O failure, which is not a reason to end
 // playback. Missing, not a regular file, or leading outside the media root
-// reads as changed (DATA-1b Decision 7).
+// reads as changed (DATA-1b Decision 7). A regular file on this second look
+// means the first failure was brief.
 func unreadable(root *os.Root, rel string) bool {
-	_, err := root.Stat(rel)
+	info, err := root.Stat(rel)
+	if err == nil {
+		return info.Mode().IsRegular()
+	}
 	if errors.Is(err, fs.ErrPermission) {
 		return true
 	}

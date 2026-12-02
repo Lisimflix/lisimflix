@@ -16,8 +16,9 @@ const (
 	// MaxTickAdvanceMs is the largest forward jump a progress tick may
 	// credit; bigger jumps are seeks, not watching.
 	MaxTickAdvanceMs int64 = 30_000
-	// StopToleranceMs is how far behind the last accepted position a pause or
-	// stop may land (player rounding) and still be accepted.
+	// StopToleranceMs is how far behind the highest position accepted since
+	// the session's last seek a pause or stop may land (player rounding) and
+	// still be accepted.
 	StopToleranceMs int64 = 1_000
 )
 

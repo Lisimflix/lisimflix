@@ -111,7 +111,7 @@ func (s *Store) Apply(ctx context.Context, profileID string, sess Session, e con
 				WHERE profile_id = ? AND item_id = ?`, profileID, sess.ItemID); err != nil {
 				return res, fmt.Errorf("userdata: apply: %w", err)
 			}
-		case !sess.NoAutoWatched && !watchedAfter && pastWatchedPosition(e.PositionMs, sess.DurationMs):
+		case !sess.NoAutoWatched && !watchedAfter && pastWatchedPosition(reached, sess.DurationMs):
 			// Seeking to the end of an unwatched item keeps its resume where the viewer was (§3.8, Decision 11).
 		case sess.DurationMs > 0:
 			if _, err := tx.ExecContext(ctx, `UPDATE userdata_state SET resume_position_ms = ?, resume_duration_ms = ?,

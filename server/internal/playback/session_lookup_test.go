@@ -88,6 +88,7 @@ func TestSessionLookupNotAFileIsSourceChanged(t *testing.T) {
 	for name, replace := range map[string]func(path string) error{
 		"folder":       func(path string) error { return os.Mkdir(path, 0o755) },
 		"link outside": func(path string) error { return os.Symlink(filepath.Join(t.TempDir(), "x.mp4"), path) },
+		"link loop":    func(path string) error { return os.Symlink(filepath.Base(path), path) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newEnv(t, 4096)
