@@ -172,10 +172,13 @@ type ItemSummary struct {
 
 // ItemPage is a page of items. Total is the count after permission and
 // filters: set on the first page of a listItems call, null on later pages and
-// for the home rows.
+// for the home rows. Offset is the number of titles before the first item, set
+// only on a first page requested with from. PrevCursor loads the page before.
 type ItemPage struct {
 	Items      []ItemSummary `json:"items"`
 	NextCursor *string       `json:"nextCursor"`
+	PrevCursor *string       `json:"prevCursor"`
+	Offset     *int64        `json:"offset"`
 	Total      *int64        `json:"total"`
 }
 
@@ -189,8 +192,10 @@ func (p ItemPage) MarshalJSON() ([]byte, error) {
 	return json.Marshal(struct {
 		Items      []ItemSummary `json:"items"`
 		NextCursor *string       `json:"nextCursor"`
+		PrevCursor *string       `json:"prevCursor"`
+		Offset     *int64        `json:"offset"`
 		Total      *int64        `json:"total"`
-	}{items, p.NextCursor, p.Total})
+	}{items, p.NextCursor, p.PrevCursor, p.Offset, p.Total})
 }
 
 // CommunityRating is a provider's rating on a 0–10 scale.

@@ -147,7 +147,7 @@ func TestAPIShapesMatchContract(t *testing.T) {
 	if len(page.Items) != 1 || page.Items[0].ID != film {
 		t.Fatalf("filtered %+v", page)
 	}
-	for _, miss := range []url.Values{{"from": {"G"}}, {"yearFrom": {"2002"}}, {"resolution": {"720p"}}, {"audioLanguage": {"jpn"}}, {"genre": {"Drama"}}} {
+	for _, miss := range []url.Values{{"yearFrom": {"2002"}}, {"resolution": {"720p"}}, {"audioLanguage": {"jpn"}}, {"genre": {"Drama"}}} {
 		mq := url.Values{"libraryId": {a.movies.ID}}
 		for k, v := range miss {
 			mq[k] = v
@@ -156,6 +156,12 @@ func TestAPIShapesMatchContract(t *testing.T) {
 		if len(page.Items) != 0 || page.Total == nil || *page.Total != 0 {
 			t.Fatalf("%v: %+v", miss, page)
 		}
+	}
+	// A jump past the last title is an empty page; the total is the whole list.
+	page = contracts.ItemPage{}
+	ok(adminP, "/api/v1/items?libraryId="+a.movies.ID+"&from=G", &page)
+	if len(page.Items) != 0 || page.Total == nil || *page.Total != 1 || page.Offset == nil || *page.Offset != 1 {
+		t.Fatalf("from=G: %+v", page)
 	}
 	ok(adminP, "/api/v1/items?libraryId="+a.movies.ID+"&sort=year", &page)
 	ok(adminP, "/api/v1/items?libraryId="+a.movies.ID+"&sort=added&hdr=false", &page)

@@ -57,10 +57,11 @@ func (s *Store) Libraries(ctx context.Context, g Grant, cursor string, limit int
 	}
 	var after []any
 	if cursor != "" {
-		if after, err = decodeCursor(cursor, librariesQuery); err != nil {
+		var before bool
+		if after, before, err = decodeCursor(cursor, librariesQuery); err != nil {
 			return contracts.LibraryList{}, err
 		}
-		if len(after) != 1 && len(after) != 2 {
+		if before || (len(after) != 1 && len(after) != 2) {
 			return contracts.LibraryList{}, fmt.Errorf("%w: cursor is not valid", ErrBadRequest)
 		}
 	}
@@ -332,6 +333,16 @@ func (o itemOrder) predicate(k []any) (string, []any) {
 	return "(" + strings.Join(o.keys, ", ") + ") > (" + placeholders(len(k)) + ")", k
 }
 
+// before is the predicate for the rows sorting before k (title order's keys, ascending only).
+func (o itemOrder) before(k []any) (string, []any) {
+	return "(" + strings.Join(o.keys, ", ") + ") < (" + placeholders(len(k)) + ")", k
+}
+
+// reversed is the keys descending, for reading upward (title order only).
+func (o itemOrder) reversed() string {
+	return strings.Join(o.keys, " DESC, ") + " DESC"
+}
+
 // valid reports whether cursor keys have the order's shape.
 func (o itemOrder) valid(k []any) bool {
 	if len(k) != len(o.kinds) {
@@ -398,13 +409,15 @@ const descendantFiles = `EXISTS (SELECT 1 FROM library_versions v JOIN library_f
 	AND f.state = 'present'`
 
 // canonicalQuery is the query a cursor is bound to: every ItemQuery field
-// except Cursor and Limit, with the effective sort.
+// except Cursor, Limit and From, with the effective sort. From only places the
+// first page, so cursors carry over between pages fetched with and without it;
+// F stays (always "") so cursors made before this keep their hash.
 func canonicalQuery(q ItemQuery, sort string) string {
 	b, err := json.Marshal(struct {
 		L, P, S, F, G, R, A string
 		YF, YT              *int
 		H                   *bool
-	}{q.LibraryID, q.ParentID, sort, q.From, q.Genre, q.Resolution, q.AudioLanguage, q.YearFrom, q.YearTo, q.HDR})
+	}{q.LibraryID, q.ParentID, sort, "", q.Genre, q.Resolution, q.AudioLanguage, q.YearFrom, q.YearTo, q.HDR})
 	if err != nil {
 		panic(err) // strings, ints and bools
 	}
@@ -483,11 +496,17 @@ func (s *Store) Items(ctx context.Context, g Grant, q ItemQuery) (contracts.Item
 	}
 	canon := canonicalQuery(q, sort)
 	var keys []any
+	var up bool
 	if q.Cursor != "" {
-		if keys, err = decodeCursor(q.Cursor, canon); err != nil {
+		if keys, up, err = decodeCursor(q.Cursor, canon); err != nil {
 			return contracts.ItemPage{}, err
 		}
+		// Upward pages exist for the library title order only.
+		if up && (q.LibraryID == "" || sort != contracts.SortTitle) {
+			return contracts.ItemPage{}, badRequest("cursor is not valid")
+		}
 	}
+	titleList := q.LibraryID != "" && sort == contracts.SortTitle
 	if q.LibraryID != "" && !g.allows(q.LibraryID) {
 		return contracts.ItemPage{}, ErrNotFound
 	}
@@ -532,11 +551,6 @@ func (s *Store) Items(ctx context.Context, g Grant, q ItemQuery) (contracts.Item
 
 		// Filters: bound parameters only.
 		conds, args := slices.Clone(scope), slices.Clone(scopeArgs)
-		if q.From != "" && q.From != "#" {
-			// Group 1 keys start with a-z, so >= the letter is "that letter or later".
-			conds = append(conds, "i.sort_group = 1", "i.sort_key >= ?")
-			args = append(args, strings.ToLower(q.From))
-		}
 		if q.Genre != "" {
 			conds = append(conds, "EXISTS (SELECT 1 FROM library_item_genres g WHERE g.item_id = i.id AND g.genre = ?)")
 			args = append(args, q.Genre)
@@ -590,18 +604,31 @@ func (s *Store) Items(ctx context.Context, g Grant, q ItemQuery) (contracts.Item
 		}
 		where := " WHERE " + strings.Join(conds, " AND ")
 
+		var jp []any // the jump point: before every title of the letter
 		if q.Cursor == "" {
 			var total int64
 			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM library_items i`+where, args...).Scan(&total); err != nil {
 				return err
 			}
 			out.Total = &total
+			if q.From != "" {
+				var offset int64
+				if q.From != "#" {
+					jp = []any{int64(1), strings.ToLower(q.From), ""}
+					p, pa := ord.before(jp)
+					if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM library_items i`+where+" AND "+p, append(slices.Clone(args), pa...)...).Scan(&offset); err != nil {
+						return err
+					}
+					keys = jp // every real ID sorts after "": the page starts at the letter
+				}
+				out.Offset = &offset
+			}
 		}
 
 		pageConds, pageArgs := where, slices.Clone(args)
 		if keys != nil {
 			if len(keys) == 1 && !ord.valid(keys) {
-				// A long cursor carries only the last item's ID: re-read its keys.
+				// A long cursor carries only the edge item's ID: re-read its keys.
 				// Accepted: if that item's sort values changed since the last page
 				// (SetDisplay), paging resumes from its new position and may repeat
 				// or skip items. Only titles too long for a 512-byte cursor do this.
@@ -617,31 +644,72 @@ func (s *Store) Items(ctx context.Context, g Grant, q ItemQuery) (contracts.Item
 				return badRequest("cursor is not valid")
 			}
 			p, pa := ord.predicate(keys)
+			if up {
+				p, pa = ord.before(keys)
+			}
 			pageConds += " AND " + p
 			pageArgs = append(pageArgs, pa...)
 		}
 		pageArgs = append(pageArgs, limit+1)
+		orderBy := ord.order()
+		if up {
+			orderBy = ord.reversed()
+		}
 		rows, err := tx.QueryContext(ctx, `SELECT `+itemColumns+`, `+strings.Join(ord.keys, ", ")+itemJoins+pageConds+
-			` ORDER BY `+ord.order()+` LIMIT ?`, pageArgs...)
+			` ORDER BY `+orderBy+` LIMIT ?`, pageArgs...)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
-		var last []any
+		var rowKeys [][]any
+		more := false
 		for rows.Next() {
 			if len(out.Items) == limit {
-				c := encodeCursor(canon, last...)
-				if len(c) > maxCursor {
-					c = encodeCursor(canon, out.Items[limit-1].ID)
-				}
-				out.NextCursor = &c
+				more = true
 				break
 			}
 			it, k, err := scanItem(rows, len(ord.keys))
 			if err != nil {
 				return err
 			}
-			out.Items, last = append(out.Items, it), k
+			out.Items, rowKeys = append(out.Items, it), append(rowKeys, k)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if up {
+			slices.Reverse(out.Items)
+			slices.Reverse(rowKeys)
+		}
+		// edge is a cursor at item i, falling back to its ID alone when too long.
+		edge := func(enc func(string, ...any) string, i int) *string {
+			c := enc(canon, rowKeys[i]...)
+			if len(c) > maxCursor {
+				c = enc(canon, out.Items[i].ID)
+			}
+			return &c
+		}
+		n := len(out.Items)
+		if up {
+			if more {
+				out.PrevCursor = edge(encodeCursorBefore, 0)
+			}
+			if n > 0 {
+				out.NextCursor = edge(encodeCursor, n-1)
+			}
+			return nil
+		}
+		if more {
+			out.NextCursor = edge(encodeCursor, n-1)
+		}
+		if titleList && (q.Cursor != "" || (out.Offset != nil && *out.Offset > 0)) {
+			switch {
+			case n > 0:
+				out.PrevCursor = edge(encodeCursorBefore, 0)
+			case jp != nil:
+				c := encodeCursorBefore(canon, jp...)
+				out.PrevCursor = &c
+			}
 		}
 		return rows.Err()
 	})
