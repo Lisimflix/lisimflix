@@ -64,7 +64,9 @@ func newHarness(t *testing.T, tls bool) *harness { return newHarnessWith(t, tls,
 // more handlers before the CSRF wrapper.
 func newHarnessWith(t *testing.T, tls bool, onRevoke func(string), routes func(*http.ServeMux, *Manager)) *harness {
 	t.Helper()
-	h := &harness{t: t, clock: &clock{t: time.Date(2026, 10, 27, 9, 0, 0, 0, time.UTC)}}
+	// Real time: cookiejar expires cookies by the wall clock, so a fixed date
+	// stops the session cookie being kept 30 days after it (#250).
+	h := &harness{t: t, clock: &clock{t: time.Now().UTC().Truncate(time.Second)}}
 	m, err := NewManager(testViewer(t), tls, func(id string) {
 		h.mu.Lock()
 		h.revoked = append(h.revoked, id)
