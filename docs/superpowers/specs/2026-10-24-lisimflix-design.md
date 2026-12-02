@@ -413,7 +413,8 @@ Seeking over an interval does not count it as covered; replay counts only once, 
 playback speed changes elapsed wall time rather than media coverage. Record advancing
 intervals from bounded progress events, excluding explicit seeks and implausible jumps.
 An item below the coverage floor is not marked watched by position alone: it keeps its
-resume position and stays in Continue Watching, so the viewer does not lose their place.
+resume position (where the viewer was before passing 95%, not the end) and stays in
+Continue Watching, so the viewer does not lose their place.
 When an item becomes watched automatically its resume position is cleared, so a finished
 item offers Play, not Resume in the credits; an explicit mark keeps the resume position.
 Explicit mark watched/unwatched overrides automation. Different timelines require
@@ -428,8 +429,8 @@ floor are accepted (D11).
 Clients send progress every 10 seconds and on pause/seek/stop/exit when possible.
 Session ID, monotonic event sequence and source revision reject stale/duplicate events.
 A late heartbeat cannot undo an explicit user action. Backwards progress within one
-session requires a seek event, except a pause or stop at most 1 second behind the last
-accepted position (player rounding), which is accepted. For concurrent sessions, latest server-accepted active
+session requires a seek event, except a pause or stop at most 1 second behind the highest
+position accepted since the last seek (player rounding), which is accepted. For concurrent sessions, latest server-accepted active
 session event wins; retain both histories. Client wall clocks are not authoritative.
 Proposed crash-resume accuracy: within 15 seconds of the last viewed position.
 
