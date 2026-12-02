@@ -95,7 +95,8 @@ func (s *Store) Apply(ctx context.Context, profileID string, sess Session, e con
 			covered, lastPlayed, clearHidden, profileID, sess.ItemID); err != nil {
 			return res, fmt.Errorf("userdata: apply: %w", err)
 		}
-		markAuto := !sess.NoAutoWatched && !watched.Valid && IsWatched(e.PositionMs, covered, sess.DurationMs)
+		// An imported unwatched (watched_value 0) counts as no mark (#249 review).
+		markAuto := !sess.NoAutoWatched && watched.Int64 != 1 && IsWatched(e.PositionMs, covered, sess.DurationMs)
 		autoWatched := markAuto || (watched.Int64 == 1 && origin.String == contracts.WatchedAuto)
 		// A late pause or stop just after the mark counts from where playback had got to.
 		reached := e.PositionMs

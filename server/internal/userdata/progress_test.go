@@ -487,6 +487,22 @@ func TestLatePausesDoNotWalkBack(t *testing.T) {
 	}
 }
 
+// An imported unwatched row (watched_value 0) is marked watched automatically
+// like an item with no mark, so resume clears at the end (#249 review).
+func TestImportedUnwatchedMarksWatched(t *testing.T) {
+	e := newEnv(t)
+	s := sess("s1", r1)
+	e.play(s, tick, 0, 0)
+	if _, err := e.st.db.Exec(`UPDATE userdata_state SET watched_value = 0, watched_origin = 'import'`); err != nil {
+		t.Fatal(err)
+	}
+	seq := e.ticks(s, 1, 10_000, 90_000)
+	r := e.play(s, tick, seq, 96_000)
+	if r.State.Watched == nil || r.State.Watched.Origin != contracts.WatchedAuto || r.State.Resume != nil {
+		t.Fatalf("imported unwatched played to the end: %+v", r.State)
+	}
+}
+
 // A late pause just after the tick that marked the item watched must not bring resume back (Decisions 11 and 12).
 func TestLatePauseAfterAutoWatchedKeepsResumeCleared(t *testing.T) {
 	e := newEnv(t)
