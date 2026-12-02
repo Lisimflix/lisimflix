@@ -60,7 +60,7 @@ func (s *Store) Apply(ctx context.Context, profileID string, sess Session, e con
 	case prev.exists && e.Sequence <= prev.maxSeq,
 		prev.exists && e.Kind == contracts.ProgressTick && e.PositionMs < prev.pos,
 		prev.exists && (e.Kind == contracts.ProgressPause || e.Kind == contracts.ProgressStop) &&
-			e.PositionMs < prev.pos-StopToleranceMs, // player rounding (DATA-1b Decision 12)
+			e.PositionMs < prev.high-StopToleranceMs, // player rounding (DATA-1b Decision 12)
 		isLate(first, hasFirst, resetEvent):
 		reason = contracts.ProgressStale
 	}
@@ -100,8 +100,9 @@ func (s *Store) Apply(ctx context.Context, profileID string, sess Session, e con
 		// A late pause or stop just after the mark counts from where playback had got to.
 		reached := e.PositionMs
 		if prev.exists && (e.Kind == contracts.ProgressPause || e.Kind == contracts.ProgressStop) {
-			reached = max(reached, prev.pos)
+			reached = max(reached, prev.high)
 		}
+		watchedAfter := markAuto || watched.Int64 == 1
 		switch {
 		case !sess.NoAutoWatched && autoWatched && pastWatchedPosition(reached, sess.DurationMs):
 			// No "Resume from the credits" on an item watched automatically (DATA-1b Decision 11).
@@ -110,6 +111,8 @@ func (s *Store) Apply(ctx context.Context, profileID string, sess Session, e con
 				WHERE profile_id = ? AND item_id = ?`, profileID, sess.ItemID); err != nil {
 				return res, fmt.Errorf("userdata: apply: %w", err)
 			}
+		case !sess.NoAutoWatched && !watchedAfter && pastWatchedPosition(e.PositionMs, sess.DurationMs):
+			// Seeking to the end of an unwatched item keeps its resume where the viewer was (§3.8, Decision 11).
 		case sess.DurationMs > 0:
 			if _, err := tx.ExecContext(ctx, `UPDATE userdata_state SET resume_position_ms = ?, resume_duration_ms = ?,
 				resume_version_id = ?, resume_source_revision = ?, resume_updated_at = ?
@@ -175,25 +178,30 @@ type accepted struct {
 	exists bool
 	maxSeq int64
 	pos    int64 // position of the highest accepted sequence
+	high   int64 // highest accepted position since the session's last accepted seek (Decision 12)
 	seqs   map[int64]bool
 }
 
 func lastAccepted(ctx context.Context, tx *sql.Tx, profileID, sessionID string) (accepted, error) {
 	a := accepted{seqs: map[int64]bool{}}
-	rows, err := tx.QueryContext(ctx, `SELECT sequence, position_ms FROM userdata_events
-		WHERE profile_id = ? AND session_id = ? AND accepted = 1`, profileID, sessionID)
+	rows, err := tx.QueryContext(ctx, `SELECT sequence, kind, position_ms FROM userdata_events
+		WHERE profile_id = ? AND session_id = ? AND accepted = 1 ORDER BY sequence`, profileID, sessionID)
 	if err != nil {
 		return a, fmt.Errorf("userdata: session events: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var seq, pos int64
-		if err := rows.Scan(&seq, &pos); err != nil {
+		var kind string
+		if err := rows.Scan(&seq, &kind, &pos); err != nil {
 			return a, fmt.Errorf("userdata: session events: %w", err)
 		}
 		a.seqs[seq] = true
-		if !a.exists || seq > a.maxSeq {
-			a.maxSeq, a.pos = seq, pos
+		a.maxSeq, a.pos = seq, pos // rows come in sequence order
+		if kind == contracts.ProgressSeek || !a.exists {
+			a.high = pos
+		} else {
+			a.high = max(a.high, pos)
 		}
 		a.exists = true
 	}

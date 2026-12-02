@@ -101,6 +101,8 @@ func (s *Store) ContinueWatching(ctx context.Context, profileID string, limit in
 		keyset = ` AND (last_played_at < ? OR (last_played_at = ? AND item_id > ?))`
 		args = append(args, at, at, after.ItemID)
 	}
+	// Every writer of resume must also set last_played_at: a row without it is
+	// never listed here, since the keyset cursor cannot carry a NULL.
 	rows, err := s.db.QueryContext(ctx, `SELECT item_id, `+stateCols+` FROM userdata_state
 		WHERE profile_id = ? AND hidden = 0 AND resume_position_ms IS NOT NULL AND covered_ms >= ?
 		AND COALESCE(watched_value, 0) = 0 AND last_played_at IS NOT NULL`+keyset+`

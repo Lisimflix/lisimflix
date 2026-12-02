@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/Lisimflix/lisimflix/server/internal/contracts"
@@ -308,15 +309,24 @@ func (s *Server) Session(p contracts.Principal, id string) (SessionRef, error) {
 		testHookStat()
 	}
 	info, err := statSource(s.root, src)
-	if errors.Is(err, errSourceUnavailable) {
-		// Missing reads as changed (DATA-1b Decision 7); any other failure (a
-		// brief I/O or permission error) is not a reason to end playback.
-		if _, serr := s.root.Stat(src.RelativePath); !errors.Is(serr, fs.ErrNotExist) {
-			return SessionRef{}, errors.New("playback: the source file could not be checked")
-		}
+	if errors.Is(err, errSourceUnavailable) && unreadable(s.root, src.RelativePath) {
+		return SessionRef{}, errors.New("playback: the source file could not be checked")
 	}
 	if err != nil || !os.SameFile(info, started) {
 		return SessionRef{}, ErrSourceChanged
 	}
 	return SessionRef{ID: sess.id, ItemID: src.ItemID, VersionID: src.VersionID, SourceRevision: src.SourceRevision}, nil
+}
+
+// unreadable reports a permission or I/O failure, which is not a reason to end
+// playback. Missing, not a regular file, or leading outside the media root
+// reads as changed (DATA-1b Decision 7).
+func unreadable(root *os.Root, rel string) bool {
+	_, err := root.Stat(rel)
+	if errors.Is(err, fs.ErrPermission) {
+		return true
+	}
+	var errno syscall.Errno
+	return errors.As(err, &errno) && errno != syscall.ENOENT && errno != syscall.ENOTDIR &&
+		errno != syscall.ELOOP && errno != syscall.ENAMETOOLONG
 }

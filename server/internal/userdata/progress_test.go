@@ -212,7 +212,9 @@ func TestUnknownDuration(t *testing.T) {
 
 func TestPositionPastDurationIsClamped(t *testing.T) {
 	e := newEnv(t)
-	r := e.play(sess("s1", r1), tick, 1, 100_400)
+	s := sess("s1", r1)
+	s.NoAutoWatched = true // writes resume past 95% on an unwatched item, so the clamp shows there
+	r := e.play(s, tick, 1, 100_400)
 	if p := r.State.Resume.PositionMs; p != 100_000 {
 		t.Fatalf("resume = %d", p)
 	}
@@ -343,8 +345,12 @@ func TestSeekToEndOfUnplayedItem(t *testing.T) {
 	seq := e.ticks(s, 1, 0, 40_000)
 	from := int64(40_000)
 	r, err := e.st.Apply(context.Background(), "p1", s, contracts.ProgressEvent{Sequence: seq, Kind: seek, PositionMs: 100_000, FromPositionMs: &from})
-	if err != nil || !r.Accepted || r.State.Watched != nil || r.State.Resume == nil || r.State.Resume.PositionMs != 100_000 {
+	// Resume stays where the viewer was, not at the end (§3.8 "keeps its resume").
+	if err != nil || !r.Accepted || r.State.Watched != nil || r.State.Resume == nil || r.State.Resume.PositionMs != 40_000 {
 		t.Fatalf("seek to end: %+v %v", r, err)
+	}
+	if r := e.play(s, stop, seq+1, 100_000); !r.Accepted || r.State.Resume == nil || r.State.Resume.PositionMs != 40_000 {
+		t.Fatalf("stop at end moved resume: %s %+v", reason(r), r.State.Resume)
 	}
 	items, _, err := e.st.ContinueWatching(context.Background(), "p1", 10, nil)
 	if err != nil || len(items) != 1 || items[0].ItemID != "item" {
@@ -447,6 +453,27 @@ func TestLatePauseWithinTolerance(t *testing.T) {
 	e.play(t3, tick, 1, 20_000)
 	if r := e.play(t3, tick, 2, 19_500); reason(r) != "stale" {
 		t.Fatalf("tick 500 ms behind = %s", reason(r))
+	}
+}
+
+// The tolerance counts from the highest position since the last seek, so a run
+// of late pauses cannot walk resume backwards (Decision 12).
+func TestLatePausesDoNotWalkBack(t *testing.T) {
+	e := newEnv(t)
+	s := sess("s1", r1)
+	e.play(s, tick, 1, 50_000)
+	if r := e.play(s, pause, 2, 49_100); !r.Accepted {
+		t.Fatalf("first late pause: %s", reason(r))
+	}
+	if r := e.play(s, pause, 3, 48_200); reason(r) != "stale" || r.State.Resume.PositionMs != 49_100 {
+		t.Fatalf("second late pause = %s, resume %+v", reason(r), r.State.Resume)
+	}
+	from := int64(49_100)
+	if r, _ := e.st.Apply(context.Background(), "p1", s, contracts.ProgressEvent{Sequence: 4, Kind: seek, PositionMs: 10_000, FromPositionMs: &from}); !r.Accepted {
+		t.Fatal("seek back rejected")
+	}
+	if r := e.play(s, pause, 5, 9_500); !r.Accepted || r.State.Resume.PositionMs != 9_500 {
+		t.Fatalf("pause after seek back: %s %+v", reason(r), r.State.Resume)
 	}
 }
 

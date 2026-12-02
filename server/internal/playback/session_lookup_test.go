@@ -82,6 +82,29 @@ func TestSessionLookupSourceMissing(t *testing.T) {
 	}
 }
 
+// A folder in the file's place, or a link now leading outside the media root,
+// is "changed" (409 source_changed), not a 500 on every progress report.
+func TestSessionLookupNotAFileIsSourceChanged(t *testing.T) {
+	for name, replace := range map[string]func(path string) error{
+		"folder":       func(path string) error { return os.Mkdir(path, 0o755) },
+		"link outside": func(path string) error { return os.Symlink(filepath.Join(t.TempDir(), "x.mp4"), path) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, 4096)
+			ps := e.mustStart(alice, "k-lookup-10")
+			if err := os.Remove(e.path); err != nil {
+				t.Fatal(err)
+			}
+			if err := replace(e.path); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.s.Session(alice, ps.ID); !errors.Is(err, ErrSourceChanged) {
+				t.Fatalf("err = %v, want ErrSourceChanged", err)
+			}
+		})
+	}
+}
+
 func TestSessionLookupSameMetadataDifferentFile(t *testing.T) {
 	e := newEnv(t, 4096)
 	ps := e.mustStart(alice, "k-lookup-8")
