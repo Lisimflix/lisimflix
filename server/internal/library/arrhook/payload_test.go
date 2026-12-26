@@ -86,10 +86,11 @@ func TestCheckAgent(t *testing.T) {
 		ok            bool
 	}{
 		{Sonarr, "Sonarr/4.0.20.3014 (ubuntu 22.04)", "Sonarr/4.0.20.3014", true},
+		{Sonarr, "Sonarr/5.0.0.3190 (alpine 3.23.2)", "Sonarr/5.0.0.3190", true},
 		{Radarr, "Radarr/6.4.4.10685 (alpine 3.22.2)", "Radarr/6.4.4.10685", true},
 		{Radarr, "Radarr/5.26.2.10099", "Radarr/5.26.2.10099", true},
 		{Sonarr, "Sonarr/3.0.10.1567 (ubuntu 20.04)", "Sonarr/3.0.10.1567", false},  // v3 is end of life
-		{Sonarr, "Sonarr/5.0.0.1 (ubuntu 24.04)", "Sonarr/5.0.0.1", false},          // not known yet
+		{Sonarr, "Sonarr/6.0.0.1 (ubuntu 24.04)", "Sonarr/6.0.0.1", false},          // not known yet
 		{Sonarr, "Radarr/6.4.4.10685 (alpine 3.22.2)", "Radarr/6.4.4.10685", false}, // wrong app for the token
 		{Sonarr, "Radarr/4.0.0.1 (ubuntu 22.04)", "Radarr/4.0.0.1", false},          // wrong app, though 4 is a Sonarr version
 		{Radarr, "curl/8.5.0", "curl/8.5.0", false},

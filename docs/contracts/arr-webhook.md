@@ -22,9 +22,9 @@ with its receipts, as the record of what the old token did.
 
 The payload carries no version, so the `User-Agent` product is checked
 (`Sonarr/4.0.20.3014 (ubuntu 22.04)`). The app must match the source's kind (a Sonarr token used by
-Radarr is refused). Supported: **Sonarr 4**, **Radarr 5 and 6**. Other versions are refused with a
-reason, which Sonarr and Radarr show in their UI. Don't override `User-Agent` in the webhook's
-custom headers.
+Radarr is refused). Supported: **Sonarr 4 and 5** (5 is a pre-release, checked at 5.0.0.3190),
+**Radarr 5 and 6**. Other versions are refused with a reason, which Sonarr and Radarr show in their
+UI. Don't override `User-Agent` in the webhook's custom headers.
 
 ## Events
 
