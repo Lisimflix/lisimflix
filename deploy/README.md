@@ -143,7 +143,7 @@ for Radarr.
 - **Reachability:** Sonarr and Radarr must be able to reach the printed URL: the same Docker
   network, or the host's address. The URL comes from `publicOrigin` in the config.
 - **Headers:** don't override `User-Agent` in the webhook's custom headers; the version check
-  reads it. Sonarr 4 and Radarr 5 or 6 are supported.
+  reads it. Sonarr 4 or 5 and Radarr 5 or 6 are supported.
 - **Revoking:** `lisimflix hook revoke --name sonarr` stops its token at once; `hook list` shows
   the state. To replace a leaked token, revoke the source, then run the same `hook add --name sonarr`
   again and paste the new password into Sonarr. The revoked source stays in `hook list`, and

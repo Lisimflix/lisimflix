@@ -172,7 +172,7 @@ func parse(kind string, body []byte) (event, error) {
 // isn't listed is refused, so a payload change in a new major release is a
 // clear failure rather than a silent one.
 var supported = map[string]map[int]bool{
-	Sonarr: {4: true},
+	Sonarr: {4: true, 5: true}, // 5 is a pre-release, checked at 5.0.0.3190
 	Radarr: {5: true, 6: true},
 }
 
