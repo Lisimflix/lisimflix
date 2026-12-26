@@ -384,13 +384,22 @@ func TestTitleSortGroupsAndJump(t *testing.T) {
 	if got := titles(e.items(grantAll, ItemQuery{LibraryID: lib.ID, Sort: "title", SortGiven: true})); !reflect.DeepEqual(got, all) {
 		t.Fatalf("sort=title %v", got)
 	}
-	for from, want := range map[string][]string{"#": all, "A": all[2:], "E": all[3:], "M": all[4:], "N": all[5:]} {
-		p := e.items(grantAll, ItemQuery{LibraryID: lib.ID, From: from})
-		if got := titles(p); !reflect.DeepEqual(got, want) {
-			t.Errorf("from=%s: %v, want %v", from, got, want)
+	for _, c := range []struct {
+		from  string
+		first int
+	}{{"#", 0}, {"A", 2}, {"E", 3}, {"M", 4}, {"N", 5}} {
+		p := e.items(grantAll, ItemQuery{LibraryID: lib.ID, From: c.from})
+		if got := titles(p); len(got) == 0 || got[0] != all[c.first] {
+			t.Errorf("from=%s: %v, want to start at %s", c.from, got, all[c.first])
 		}
-		if p.Total == nil || *p.Total != int64(len(want)) {
-			t.Errorf("from=%s total %v", from, p.Total)
+		if p.Total == nil || *p.Total != 6 {
+			t.Errorf("from=%s total %v", c.from, p.Total)
+		}
+		if p.Offset == nil || *p.Offset != int64(c.first) {
+			t.Errorf("from=%s offset %v, want %d", c.from, p.Offset, c.first)
+		}
+		if (p.PrevCursor == nil) != (c.from == "#") {
+			t.Errorf("from=%s prevCursor %v", c.from, p.PrevCursor)
 		}
 	}
 	// Paging after a jump continues from the jump.
@@ -399,8 +408,8 @@ func TestTitleSortGroupsAndJump(t *testing.T) {
 		t.Fatalf("from=E page 1 %v", got)
 	}
 	p2 := e.items(grantAll, ItemQuery{LibraryID: lib.ID, From: "E", Limit: 5, Cursor: *p1.NextCursor})
-	if got := titles(p2); !reflect.DeepEqual(got, []string{"The Matrix", "Zodiac"}) || p2.NextCursor != nil || p2.Total != nil {
-		t.Fatalf("from=E page 2 %v %v %v", got, p2.NextCursor, p2.Total)
+	if got := titles(p2); !reflect.DeepEqual(got, []string{"The Matrix", "Zodiac"}) || p2.NextCursor != nil || p2.Total != nil || p2.Offset != nil {
+		t.Fatalf("from=E page 2 %v %v %v %v", got, p2.NextCursor, p2.Total, p2.Offset)
 	}
 }
 
@@ -418,9 +427,14 @@ func TestSortTitleDropsOneArticle(t *testing.T) {
 		t.Fatalf("sort %v\nwant %v", got, all)
 	}
 	for from, want := range map[string][]string{"A": all, "B": all[2:], "I": all[3:], "M": all[3:], "T": {}} {
-		if got := titles(e.items(grantAll, ItemQuery{LibraryID: lib.ID, From: from})); !reflect.DeepEqual(got, want) {
-			t.Errorf("from=%s: %v, want %v", from, got, want)
+		p := e.items(grantAll, ItemQuery{LibraryID: lib.ID, From: from})
+		got := titles(p)
+		if len(got) != len(want) || (len(got) > 0 && got[0] != want[0]) {
+			t.Errorf("from=%s: %v, want to start at %v", from, got, want)
 		}
+	}
+	if p := e.items(grantAll, ItemQuery{LibraryID: lib.ID, From: "T"}); p.Offset == nil || *p.Offset != 4 {
+		t.Errorf("from=T offset %v, want 4", p.Offset)
 	}
 	// The backfill computes the same keys.
 	if _, err := e.s.db.Exec(`UPDATE library_items SET sort_key = NULL, sort_group = NULL`); err != nil {
@@ -445,8 +459,92 @@ func TestJumpPastTheEnd(t *testing.T) {
 	e := newBrowse(t)
 	lib := e.library("Movies", "movies", []string{"Movies"}, "Movies/Alien (1979)/Alien (1979).mkv", "Movies/Yes (2004)/Yes (2004).mkv")
 	p := e.items(grantAll, ItemQuery{LibraryID: lib.ID, From: "Z"})
-	if p.Items == nil || len(p.Items) != 0 || p.NextCursor != nil || p.Total == nil || *p.Total != 0 {
+	if p.Items == nil || len(p.Items) != 0 || p.NextCursor != nil || p.Total == nil || *p.Total != 2 || p.Offset == nil || *p.Offset != 2 || p.PrevCursor == nil {
 		t.Fatalf("from=Z: %+v", p)
+	}
+	back := e.items(grantAll, ItemQuery{LibraryID: lib.ID, From: "Z", Cursor: *p.PrevCursor})
+	if got := titles(back); !reflect.DeepEqual(got, []string{"Alien", "Yes"}) || back.PrevCursor != nil || back.NextCursor == nil {
+		t.Fatalf("up from the end: %v prev %v next %v", got, back.PrevCursor, back.NextCursor)
+	}
+}
+
+func TestPagingUpFromJump(t *testing.T) {
+	e := newBrowse(t)
+	lib := e.library("Movies", "movies", []string{"Movies"},
+		"Movies/2001 A Space Odyssey (1968)/2001 A Space Odyssey (1968).mkv",
+		"Movies/ガンダム (1979)/ガンダム (1979).mkv",
+		"Movies/Élite (2018)/Élite (2018).mkv",
+		"Movies/The Matrix (1999)/The Matrix (1999).mkv",
+		"Movies/Alien (1979)/Alien (1979).mkv",
+		"Movies/Zodiac (2007)/Zodiac (2007).mkv")
+	q := ItemQuery{LibraryID: lib.ID, From: "M", Limit: 1}
+	p := e.items(grantAll, q)
+	if got := titles(p); !reflect.DeepEqual(got, []string{"The Matrix"}) || p.Offset == nil || *p.Offset != 4 || p.PrevCursor == nil {
+		t.Fatalf("from=M %v %+v", got, p)
+	}
+	q.Limit, q.Cursor = 2, *p.PrevCursor
+	mid := e.items(grantAll, q)
+	if got := titles(mid); !reflect.DeepEqual(got, []string{"Alien", "Élite"}) || mid.PrevCursor == nil || mid.NextCursor == nil || mid.Total != nil || mid.Offset != nil {
+		t.Fatalf("up 1 %v %+v", got, mid)
+	}
+	q.Cursor = *mid.PrevCursor // mid.PrevCursor and NextCursor are checked non-nil above
+	top := e.items(grantAll, q)
+	if got := titles(top); !reflect.DeepEqual(got, []string{"2001 A Space Odyssey", "ガンダム"}) || top.PrevCursor != nil {
+		t.Fatalf("up 2 %v %v", got, top.PrevCursor)
+	}
+	q.Limit, q.Cursor = 5, *mid.NextCursor
+	if got := titles(e.items(grantAll, q)); !reflect.DeepEqual(got, []string{"The Matrix", "Zodiac"}) {
+		t.Fatalf("down again %v", got)
+	}
+}
+
+func TestPrevCursorOnForwardPages(t *testing.T) {
+	e := newBrowse(t)
+	lib := e.library("Movies", "movies", []string{"Movies"},
+		"Movies/A (2001)/A (2001).mkv", "Movies/B (2002)/B (2002).mkv", "Movies/C (2003)/C (2003).mkv", "Movies/D (2004)/D (2004).mkv")
+	q := ItemQuery{LibraryID: lib.ID, Limit: 2}
+	p1 := e.items(grantAll, q)
+	if p1.PrevCursor != nil {
+		t.Fatalf("first page prevCursor %v", p1.PrevCursor)
+	}
+	if p1.NextCursor == nil {
+		t.Fatal("page 1 has no nextCursor")
+	}
+	q.Cursor = *p1.NextCursor
+	p2 := e.items(grantAll, q)
+	if p2.PrevCursor == nil {
+		t.Fatal("page 2 has no prevCursor")
+	}
+	q.Cursor = *p2.PrevCursor
+	if got := titles(e.items(grantAll, q)); !reflect.DeepEqual(got, titles(p1)) {
+		t.Fatalf("prev page %v, want %v", got, titles(p1))
+	}
+	for _, sort := range []string{"added", "year"} {
+		q := ItemQuery{LibraryID: lib.ID, Limit: 2, Sort: sort, SortGiven: true}
+		pa := e.items(grantAll, q)
+		if pa.NextCursor == nil {
+			t.Fatalf("sort=%s page 1 has no nextCursor", sort)
+		}
+		q.Cursor = *pa.NextCursor
+		if pb := e.items(grantAll, q); pa.PrevCursor != nil || pb.PrevCursor != nil {
+			t.Errorf("sort=%s has a prevCursor", sort)
+		}
+	}
+}
+
+func TestOffsetCountsOnlyFilteredTitles(t *testing.T) {
+	e := newBrowse(t)
+	lib := e.library("Movies", "movies", []string{"Movies"},
+		"Movies/Alien (1979)/Alien (1979).mkv", "Movies/The Matrix (1999)/The Matrix (1999).mkv", "Movies/Zodiac (2007)/Zodiac (2007).mkv")
+	ctx := context.Background()
+	for _, n := range []string{"Alien", "Zodiac"} {
+		if _, err := e.s.db.ExecContext(ctx, `INSERT INTO library_item_genres (item_id, genre) VALUES (?, 'Horror')`, e.itemID(n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := e.items(grantAll, ItemQuery{LibraryID: lib.ID, Genre: "Horror", From: "M"})
+	if got := titles(p); !reflect.DeepEqual(got, []string{"Zodiac"}) || p.Offset == nil || *p.Offset != 1 || p.Total == nil || *p.Total != 2 {
+		t.Fatalf("%v offset %v total %v", got, p.Offset, p.Total)
 	}
 }
 
@@ -736,8 +834,9 @@ func TestCursorRejectedWhenTamperedOrReused(t *testing.T) {
 		"wrong key types": {LibraryID: lib.ID, Cursor: wrongTypes},
 		"other genre":     {LibraryID: lib.ID, Genre: "Drama", Cursor: good},
 		"other sort":      {LibraryID: lib.ID, Sort: "added", SortGiven: true, Cursor: good},
-		"other from":      {LibraryID: lib.ID, From: "A", Cursor: good},
 		"too long":        {LibraryID: lib.ID, Cursor: strings.Repeat("A", 513)},
+		"before with year": {LibraryID: lib.ID, Sort: "year", SortGiven: true,
+			Cursor: encodeCursorBefore(canonicalQuery(ItemQuery{LibraryID: lib.ID, Sort: "year", SortGiven: true}, contracts.SortYear), int64(0), int64(-2001), "mov-x")},
 	} {
 		if _, err := e.s.Items(ctx, grantAll, c); !errors.Is(err, ErrBadRequest) {
 			t.Errorf("%s: err = %v, want ErrBadRequest", name, err)
@@ -746,6 +845,32 @@ func TestCursorRejectedWhenTamperedOrReused(t *testing.T) {
 	// The same query with another limit keeps its cursor.
 	if p2 := e.items(grantAll, ItemQuery{LibraryID: lib.ID, Limit: 5, Cursor: good}); !reflect.DeepEqual(titles(p2), []string{"B", "C"}) {
 		t.Fatalf("other limit %v", titles(p2))
+	}
+	// And with from, which only places a first page (#188).
+	if p2 := e.items(grantAll, ItemQuery{LibraryID: lib.ID, From: "C", Cursor: good}); !reflect.DeepEqual(titles(p2), []string{"B", "C"}) {
+		t.Fatalf("cursor without from, sent with from %v", titles(p2))
+	}
+	fromB := e.items(grantAll, ItemQuery{LibraryID: lib.ID, From: "B", Limit: 1})
+	if fromB.NextCursor == nil || fromB.PrevCursor == nil {
+		t.Fatalf("from=B page %+v", fromB)
+	}
+	for name, q := range map[string]ItemQuery{
+		"no from":    {LibraryID: lib.ID, Cursor: *fromB.NextCursor},
+		"other from": {LibraryID: lib.ID, From: "A", Cursor: *fromB.NextCursor},
+	} {
+		if p2 := e.items(grantAll, q); !reflect.DeepEqual(titles(p2), []string{"C"}) {
+			t.Errorf("from=B cursor with %s: %v", name, titles(p2))
+		}
+	}
+	for name, q := range map[string]ItemQuery{
+		"other genre": {LibraryID: lib.ID, Genre: "Drama", From: "B", Cursor: *fromB.NextCursor},
+		"other sort":  {LibraryID: lib.ID, Sort: "added", SortGiven: true, Cursor: *fromB.NextCursor},
+		"other library": {LibraryID: e.library("Other", "movies", []string{"Other"}, "Other/X (2001)/X (2001).mkv").ID,
+			From: "B", Cursor: *fromB.NextCursor},
+	} {
+		if _, err := e.s.Items(ctx, grantAll, q); !errors.Is(err, ErrBadRequest) {
+			t.Errorf("from=B cursor with %s: err = %v, want ErrBadRequest", name, err)
+		}
 	}
 	// So does sort=title given explicitly: it is the same query.
 	if p2 := e.items(grantAll, ItemQuery{LibraryID: lib.ID, Sort: "title", SortGiven: true, Cursor: good}); !reflect.DeepEqual(titles(p2), []string{"B", "C"}) {
@@ -785,6 +910,43 @@ func TestLongTitleCursorCarriesOnlyTheID(t *testing.T) {
 		if _, err := e.s.Items(ctx, grantAll, ItemQuery{LibraryID: lib.ID, Cursor: c}); !errors.Is(err, ErrBadRequest) {
 			t.Errorf("%s: err = %v, want ErrBadRequest", name, err)
 		}
+	}
+}
+
+func TestBeforeCursorRejectedOnParentListing(t *testing.T) {
+	e := newBrowse(t)
+	e.library("TV", "tv", []string{"TV"}, "TV/Show (2019)/Season 01/Show - S01E01.mkv")
+	show := e.itemID("Show")
+	c := encodeCursorBefore(canonicalQuery(ItemQuery{ParentID: show}, ""), int64(0), int64(0), "x")
+	if _, err := e.s.Items(context.Background(), grantAll, ItemQuery{ParentID: show, Cursor: c}); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("err = %v, want ErrBadRequest", err)
+	}
+}
+
+func TestLongTitleBeforeCursorCarriesOnlyTheID(t *testing.T) {
+	e := newBrowse(t)
+	lib := e.library("Movies", "movies", []string{"Movies"},
+		"Movies/1917 (2019)/1917 (2019).mkv", "Movies/Alien (1979)/Alien (1979).mkv", "Movies/Heat (1995)/Heat (1995).mkv")
+	long := strings.Repeat("ガ", 200)
+	if err := e.s.SetDisplay(context.Background(), e.itemID("Heat"), Display{SortTitle: &long}); err != nil {
+		t.Fatal(err)
+	}
+	q := ItemQuery{LibraryID: lib.ID, Limit: 1}
+	p1 := e.items(grantAll, q)
+	if p1.NextCursor == nil {
+		t.Fatal("page 1 has no nextCursor")
+	}
+	q.Cursor = *p1.NextCursor
+	p2 := e.items(grantAll, q) // starts at Heat, the long title
+	if got := titles(p2); !reflect.DeepEqual(got, []string{"Heat"}) || p2.PrevCursor == nil {
+		t.Fatalf("page 2 %v", got)
+	}
+	if n := len(*p2.PrevCursor); n > maxCursor {
+		t.Fatalf("cursor is %d bytes", n)
+	}
+	q.Cursor = *p2.PrevCursor
+	if got := titles(e.items(grantAll, q)); !reflect.DeepEqual(got, []string{"1917"}) {
+		t.Fatalf("up %v", got)
 	}
 }
 

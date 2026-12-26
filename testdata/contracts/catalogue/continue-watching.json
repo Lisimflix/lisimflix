@@ -75,5 +75,7 @@
     }
   ],
   "nextCursor": null,
+  "prevCursor": null,
+  "offset": null,
   "total": null
 }

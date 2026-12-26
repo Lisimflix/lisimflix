@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ApiError, type Client, type ItemQuery, type ItemSummary, type Library as LibraryInfo, type LibraryFacets } from "../api/client";
+import { ApiError, type Client, type ItemPage, type ItemQuery, type ItemSummary, type Library as LibraryInfo, type LibraryFacets } from "../api/client";
 import { cached, saveView, view } from "../app/cache";
 import { navigate, useSearch } from "../app/router";
 import { Card } from "../ui/Card";
@@ -21,13 +21,16 @@ const LETTERS = ["#", ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
 export interface GridState {
   key: string;
   items: ItemSummary[];
+  start: number; // list index of items[0]: an A–Z jump loads a window from the middle of the list
   cursor: string | null;
+  prevCursor: string | null;
+  anchor: number | null; // list index the grid scrolls to once: the jumped-to letter's first title
   total: number | null;
   hasMore: boolean;
   loading: boolean;
   error: ApiError | null;
 }
-const fresh = (key: string): GridState => ({ key, items: [], cursor: null, total: null, hasMore: true, loading: false, error: null });
+const fresh = (key: string): GridState => ({ key, items: [], start: 0, cursor: null, prevCursor: null, anchor: null, total: null, hasMore: true, loading: false, error: null });
 
 // Filter and sort state is the URL query, so back, forward and reload keep it.
 function queryFrom(libraryId: string, p: URLSearchParams, noWatched: boolean): ItemQuery {
@@ -71,7 +74,8 @@ export function Library({ client, library: initial }: { client: Client; library:
   if (cur.items.length > 0) lastGood.current = cur;
   const offline = cur.error?.status === 0;
   const s = cur.items.length === 0 && offline && lastGood.current ? { ...lastGood.current, error: cur.error } : cur;
-  const live = useRef({ key, busy: false });
+  const live = useRef({ key, busy: false, gen: 0 }); // gen: bumped when a same-letter tap resets the grid, dropping replies in flight
+  const rebase = useRef<{ items: ItemSummary[]; by: number } | null>(null);
   live.current.key = key;
 
   useEffect(() => {
@@ -90,7 +94,8 @@ export function Library({ client, library: initial }: { client: Client; library:
   const entryRef = useRef(entry);
   entryRef.current = entry;
   useEffect(() => {
-    if (state.key === key && state.items.length > 0) saveView<GridView>(entry, "grid", { state: { ...state, loading: false, error: null } });
+    // No anchor: Back restores the saved scroll position, not the letter.
+    if (state.key === key && state.items.length > 0) saveView<GridView>(entry, "grid", { state: { ...state, anchor: null, loading: false, error: null } });
   }, [state, key, entry]);
   useEffect(() => {
     // After a push the page shrinks and fires a scroll that belongs to the next entry; only record our own.
@@ -116,7 +121,7 @@ export function Library({ client, library: initial }: { client: Client; library:
     let raf = 0;
     const tick = () => {
       window.scrollTo(0, y);
-      const card = at >= 0 ? document.querySelector<HTMLElement>(`.vgrid [data-index="${at}"] a`) : null;
+      const card = at >= 0 ? document.querySelector<HTMLElement>(`.vgrid [data-index="${rec.state!.start + at}"] a`) : null;
       if (Math.abs(window.scrollY - y) < 2 && (at < 0 || card)) return card?.focus({ preventScroll: true });
       if (frames++ < 120) raf = requestAnimationFrame(tick);
     };
@@ -124,28 +129,21 @@ export function Library({ client, library: initial }: { client: Client; library:
     return () => cancelAnimationFrame(raf);
   }, [key, entry]);
 
-  function loadMore() {
-    if (live.current.busy || cur.loading || !cur.hasMore || cur.error) return;
+  // One page load at a time, either way; `next` builds the state from the page.
+  function load(cursor: string | null, next: (base: GridState, page: ItemPage) => GridState) {
     const base = cur;
+    const gen = live.current.gen;
     live.current.busy = true;
     setState({ ...base, loading: true });
     client
-      .items({ ...query, limit: PAGE, ...(base.cursor ? { cursor: base.cursor } : {}) })
+      .items({ ...query, limit: PAGE, ...(cursor ? { cursor } : {}) })
       .then(
         (page) => {
-          if (live.current.key !== key) return;
-          setState({
-            key,
-            items: [...base.items, ...page.items],
-            cursor: page.nextCursor,
-            total: page.total ?? base.total,
-            hasMore: page.nextCursor !== null,
-            loading: false,
-            error: null,
-          });
+          if (live.current.key !== key || live.current.gen !== gen) return;
+          setState({ ...next(base, page), loading: false, error: null });
         },
         (err: unknown) => {
-          if (live.current.key !== key) return;
+          if (live.current.key !== key || live.current.gen !== gen) return;
           if (err instanceof ApiError && err.status === 400 && query.watched !== undefined) {
             setNoWatched(true);
             return;
@@ -157,6 +155,34 @@ export function Library({ client, library: initial }: { client: Client; library:
         live.current.busy = false;
         setState((p) => ({ ...p })); // wake the grid in case the key changed while this was in flight
       });
+  }
+
+  function loadMore() {
+    if (live.current.busy || cur.loading || !cur.hasMore || cur.error) return;
+    load(cur.cursor, (base, page) => ({
+      ...base,
+      items: [...base.items, ...page.items],
+      cursor: page.nextCursor,
+      total: page.total ?? base.total,
+      hasMore: page.nextCursor !== null,
+      // The first page places the window: a `from` page starts at its letter.
+      ...(base.cursor === null && { start: page.offset ?? 0, anchor: page.offset ?? null, prevCursor: page.prevCursor }),
+    }));
+  }
+
+  function loadPrev() {
+    if (live.current.busy || cur.loading || !cur.prevCursor || cur.error) return;
+    load(cur.prevCursor, (base, page) => {
+      const items = [...page.items, ...base.items];
+      const start = base.start - page.items.length;
+      // A scan added or retired titles above the window, so `start` drifted: pin the top to 0 and tell the grid how far its cards moved.
+      // The anchor's index is stale too; it has done its scroll, so it goes.
+      if (start < 0 || (page.prevCursor === null && start > 0)) {
+        rebase.current = { items, by: -start };
+        return { ...base, items, start: 0, prevCursor: page.prevCursor, anchor: null };
+      }
+      return { ...base, items, start, prevCursor: page.prevCursor };
+    });
   }
 
   // Progress or the end of the scan means titles may have been added.
@@ -171,11 +197,14 @@ export function Library({ client, library: initial }: { client: Client; library:
     }
     // Titles are showing: refetch the first page quietly. A list loaded to its end takes the new page (the grid loads on from
     // there); a longer one only updates the count, so the pages and scroll position hold.
-    client.items({ ...query, limit: PAGE }).then((page) => {
+    // A window holding the whole list (a jump scrolled to the top) refetches the list's top, not the letter.
+    const whole = cur.start === 0 && !cur.hasMore;
+    client.items({ ...query, ...(whole && { from: undefined }), limit: PAGE }).then((page) => {
       if (live.current.key !== key || live.current.busy) return;
-      setState((p) => p.key !== key ? p : p.hasMore
+      // Only when the window still starts where this page does.
+      setState((p) => p.key !== key ? p : p.hasMore || (whole ? 0 : page.offset ?? 0) !== p.start
         ? { ...p, total: page.total ?? p.total }
-        : { key, items: page.items, cursor: page.nextCursor, total: page.total ?? p.total, hasMore: page.nextCursor !== null, loading: false, error: null });
+        : { ...p, items: page.items, cursor: page.nextCursor, prevCursor: page.prevCursor, anchor: null, total: page.total ?? p.total, hasMore: page.nextCursor !== null, loading: false, error: null });
     }, () => undefined); // the next poll tries again
   }
   // While a scan runs, poll its progress every 5 s, whether or not titles are showing yet (#145).
@@ -240,36 +269,44 @@ export function Library({ client, library: initial }: { client: Client; library:
             {SORTS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         </label>
-        {query.from && <button type="button" className="chip" onClick={() => setParams({ from: null })}>Back to top</button>}
         {facetsFailed && (
           <span role="alert" className="facetfail">Couldn't load filters. <button type="button" className="chip" onClick={() => setFacetTries(facetTries + 1)}>Try again</button></span>
         )}
       </div>
       {s.error && !(offline && s.items.length > 0) && <ErrorState error={s.error} thing="library" level={2} onRetry={() => setState({ ...cur, error: null })} />}
-      {s.items.length === 0 && !s.error && (s.hasMore || s.loading) && !refreshing && <Skeleton kind="grid" />}
-      {s.items.length === 0 && !s.error && ((!s.hasMore && !s.loading) || refreshing) && (
-        library.availability === "offline" ? <OfflineLibrary /> : filtered || query.from ? <p>No titles match these filters.</p> : <Empty library={library} />
+      {/* A jump past the end answers an empty page with a prevCursor: that is the grid loading upward, not an empty list. */}
+      {s.items.length === 0 && !s.error && !s.prevCursor && (s.hasMore || s.loading) && !refreshing && <Skeleton kind="grid" />}
+      {s.items.length === 0 && !s.error && !s.prevCursor && ((!s.hasMore && !s.loading) || refreshing) && (
+        library.availability === "offline" ? <OfflineLibrary /> : filtered ? <p>No titles match these filters.</p> : <Empty library={library} />
       )}
       <div className={sort === "title" ? "withrail" : undefined} onFocus={(e) => {
         const idx = (e.target as HTMLElement).closest<HTMLElement>("[data-index]")?.dataset.index;
-        const item = idx === undefined ? undefined : s.items[Number(idx)];
+        const item = idx === undefined ? undefined : s.items[Number(idx) - s.start];
         if (item) saveView<GridView>(entryRef.current, "grid", { focusId: item.id });
       }}>
       <VirtualGrid
         items={s.items}
+        start={s.start}
         total={s.total}
         hasMore={cur.hasMore && !cur.error}
+        hasPrev={cur.prevCursor !== null && !cur.error}
         loading={cur.loading}
         loadMore={loadMore}
+        loadPrev={loadPrev}
+        anchor={s.anchor}
+        shift={rebase.current?.items === s.items ? rebase.current.by : 0}
         renderCard={(item) => <Card item={item} href={`/items/${encodeURIComponent(item.id)}`} size="poster" />}
       />
       </div>
       {sort === "title" && (
         <nav className="azrail" aria-label="A–Z">
-          {/* shortcut: jump restarts the list; upgrade to bidirectional paging if Pete finds it awkward at 5k titles */}
-          {/* `from` is part of the query key, so setting it resets items and cursor and restarts the grid at that letter */}
+          {/* `from` is part of the query key, so a new letter loads that letter's page; the letter already chosen keeps the key, so reset to load it again */}
           {LETTERS.map((l) => (
-            <button key={l} type="button" aria-current={query.from === l ? "true" : undefined} onClick={() => query.from !== l && setParams({ from: l })}>{l}</button>
+            <button key={l} type="button" aria-current={query.from === l ? "true" : undefined} onClick={() => {
+              if (query.from !== l) return setParams({ from: l });
+              live.current.gen++;
+              setState(fresh(key));
+            }}>{l}</button>
           ))}
         </nav>
       )}

@@ -10,14 +10,14 @@ import (
 
 func TestCursorRoundTrip(t *testing.T) {
 	c := encodeCursor("q1", "the matrix", int64(1999), nil, "item-1")
-	got, err := decodeCursor(c, "q1")
+	got, _, err := decodeCursor(c, "q1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := []any{"the matrix", int64(1999), nil, "item-1"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("keys %#v, want %#v", got, want)
 	}
-	if _, err := decodeCursor(encodeCursor("q"), "q"); err != nil {
+	if _, _, err := decodeCursor(encodeCursor("q"), "q"); err != nil {
 		t.Fatalf("no keys: %v", err)
 	}
 }
@@ -34,7 +34,7 @@ func TestCursorRefusals(t *testing.T) {
 		"no keys":       enc(`{"v":1,"q":"` + queryHash("q1") + `"}`),
 		"truncated":     good[:len(good)-3],
 	} {
-		if _, err := decodeCursor(c, "q1"); !errors.Is(err, ErrBadRequest) {
+		if _, _, err := decodeCursor(c, "q1"); !errors.Is(err, ErrBadRequest) {
 			t.Errorf("%s: err = %v, want ErrBadRequest", name, err)
 		}
 	}
@@ -46,7 +46,7 @@ func TestCursorDoesNotEscapeHTML(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), `"<a&b>"`) || strings.HasSuffix(string(raw), "\n") {
 		t.Fatalf("raw %q %v", raw, err)
 	}
-	if got, err := decodeCursor(c, "q"); err != nil || !reflect.DeepEqual(got, []any{"<a&b>", "id"}) {
+	if got, _, err := decodeCursor(c, "q"); err != nil || !reflect.DeepEqual(got, []any{"<a&b>", "id"}) {
 		t.Fatalf("keys %v %v", got, err)
 	}
 }
