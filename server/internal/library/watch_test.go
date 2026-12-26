@@ -138,3 +138,29 @@ func (l *watchLog) drain() {
 		}
 	}
 }
+
+// #237: a disk mounted over a watched root sends no event and leaves the
+// watch on the folder underneath. Replacing the folder at the root's path
+// stands in for the mount: watching must stop reporting the root, so the
+// recheck re-arms it.
+func TestWatchingDropsARootReplacedAtItsPath(t *testing.T) {
+	m := newMedia(t)
+	m.write("Movies/Film (2001)/Film (2001).mkv", 10)
+	w, _ := startWatcher(t)
+	abs := filepath.Join(m.dir, "Movies")
+	if st, err := w.watch("root-1", abs); st != WatchOn || err != nil {
+		t.Fatalf("watch = %s, %v", st, err)
+	}
+	if err := os.Rename(abs, abs+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(abs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if w.watching()["root-1"] {
+		t.Fatal("a different folder at the root's path still reports as watched")
+	}
+	if st, err := w.watch("root-1", abs); st != WatchOn || err != nil || !w.watching()["root-1"] {
+		t.Fatalf("re-arm = %s, %v", st, err)
+	}
+}

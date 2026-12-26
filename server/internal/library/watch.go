@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -39,7 +40,8 @@ type watcher struct {
 	hooks watchHooks
 
 	mu    sync.Mutex
-	roots map[string]string // root ID → absolute folder
+	roots map[string]string      // root ID → absolute folder
+	dirs  map[string]os.FileInfo // root ID → that folder when it was watched
 }
 
 func newWatcher(h watchHooks) (*watcher, error) {
@@ -47,7 +49,7 @@ func newWatcher(h watchHooks) (*watcher, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &watcher{fw: fw, hooks: h, roots: map[string]string{}}, nil
+	return &watcher{fw: fw, hooks: h, roots: map[string]string{}, dirs: map[string]os.FileInfo{}}, nil
 }
 
 // watch adds the root's folder and every folder Discover would walk. It
@@ -61,8 +63,13 @@ func (w *watcher) watch(rootID, abs string) (string, error) {
 	if real, err := filepath.EvalSymlinks(abs); err == nil {
 		abs = real
 	}
+	fi, err := os.Stat(abs)
+	if err != nil {
+		return WatchLimited, err
+	}
 	w.mu.Lock()
 	w.roots[rootID] = abs
+	w.dirs[rootID] = fi
 	w.mu.Unlock()
 	if err := w.addTree(abs); err != nil {
 		return WatchLimited, err
@@ -104,6 +111,7 @@ func (w *watcher) unwatch(rootID string) {
 	w.mu.Lock()
 	abs, ok := w.roots[rootID]
 	delete(w.roots, rootID)
+	delete(w.dirs, rootID)
 	w.mu.Unlock()
 	if !ok {
 		return
@@ -116,18 +124,23 @@ func (w *watcher) unwatch(rootID string) {
 }
 
 // watching reports which roots still have a watch on their own folder. An
-// unmount drops watches without any event, so the scheduler checks this.
+// unmount drops watches without any event, and a disk mounted over a root
+// leaves the watch on the folder underneath (#237), so the scheduler checks
+// this: a root whose path now holds another folder isn't watched.
 func (w *watcher) watching() map[string]bool {
 	w.mu.Lock()
 	byPath := make(map[string]string, len(w.roots))
 	for id, abs := range w.roots {
 		byPath[abs] = id
 	}
+	dirs := maps.Clone(w.dirs)
 	w.mu.Unlock()
 	out := map[string]bool{}
 	for _, p := range w.fw.WatchList() {
 		if id, ok := byPath[p]; ok {
-			out[id] = true
+			if fi, err := os.Stat(p); err == nil && os.SameFile(fi, dirs[id]) {
+				out[id] = true
+			}
 		}
 	}
 	return out
