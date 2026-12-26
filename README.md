@@ -35,7 +35,7 @@ private network only, over plain HTTP.
 
 ## Checks
 
-Needs Go 1.27.3, Node 24.22.1 (e.g. via [mise](https://mise.jdx.dev/)) and a C compiler such as `gcc`
+Needs Go 1.27.5, Node 24.24.0 (e.g. via [mise](https://mise.jdx.dev/)) and a C compiler such as `gcc`
 (the Go tests run with the race detector, which needs cgo).
 
 ```sh
