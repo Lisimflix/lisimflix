@@ -2,7 +2,7 @@
 # Lisimflix image: amd64, non-root, no shell. Ships ffprobe (LIB-1), no encoder yet.
 # Build with `make image`. Bases are pinned by digest.
 
-FROM node:24.22.3-trixie@sha256:770709aad57b8fdddbad76e76ce88139b9f8411eff7339bb0d923558498550b4 AS web
+FROM node:24.23.0-trixie@sha256:7d914ef53d195fe50cf52f47cf5c3db456b81979a83ebee005f89c88ec2a63e6 AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
